@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import torch
 from torch import Tensor
 import argparse
@@ -15,19 +16,128 @@ from dataclasses import dataclass
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torch.utils.data import DataLoader
 import pytorch_lightning as pl
-from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping, RichProgressBar
-from pytorch_lightning.callbacks.progress.rich_progress import *
-from rich.console import Console
+from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping, Callback
 from pytorch_lightning.loggers import TensorBoardLogger
 from pytorch_lightning.loggers.wandb import WandbLogger
 from pytorch_lightning.strategies.ddp import DDPStrategy
-from rich import print, reconfigure
 from collections.abc import MutableMapping
-from look2hear.utils import print_only, MyRichProgressBar, RichProgressBarTheme
+from pytorch_lightning.utilities import rank_zero_only
 
+import signal
+import subprocess
 import warnings
 
 warnings.filterwarnings("ignore")
+
+# Wall-clock start time for time-limit logic
+_JOB_START_TIME = time.time()
+_TIME_LIMIT_SECONDS = int(os.environ.get("TIGER_TIME_LIMIT_SECS", 0))  # 0 = disabled
+
+
+@rank_zero_only
+def print_only(message: str):
+    print(message)
+
+
+def _fmt_time(seconds):
+    h, r = divmod(int(seconds), 3600)
+    m, s = divmod(r, 60)
+    return f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
+
+
+class SimpleProgressCallback(Callback):
+    """Log-friendly progress: one line per update, no ANSI codes."""
+
+    def __init__(self, log_every_n_steps=50):
+        super().__init__()
+        self.log_every_n_steps = log_every_n_steps
+        self._train_start = None
+        self._epoch_start = None
+
+    def on_train_start(self, trainer, pl_module):
+        self._train_start = time.time()
+        total_epochs = trainer.max_epochs or "?"
+        print(f"[TRAIN] Starting training for {total_epochs} epochs", flush=True)
+
+    def on_train_epoch_start(self, trainer, pl_module):
+        self._epoch_start = time.time()
+
+    def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        step = batch_idx + 1
+        total = trainer.num_training_batches
+        if step % self.log_every_n_steps != 0 and step != total:
+            return
+        elapsed = _fmt_time(time.time() - self._train_start)
+        epoch = trainer.current_epoch
+        max_ep = trainer.max_epochs or "?"
+        left = total - step
+        loss = trainer.callback_metrics.get("train_loss")
+        loss_str = f"  loss={loss:.4f}" if loss is not None else ""
+        print(
+            f"[TRAIN] epoch {epoch}/{max_ep}  step {step}/{total}  "
+            f"left={left}  elapsed={elapsed}{loss_str}",
+            flush=True,
+        )
+
+    def on_train_epoch_end(self, trainer, pl_module):
+        ep_time = _fmt_time(time.time() - self._epoch_start)
+        total_time = _fmt_time(time.time() - self._train_start)
+        epoch = trainer.current_epoch
+        metrics = {k: v.item() if hasattr(v, "item") else v
+                   for k, v in trainer.callback_metrics.items()
+                   if not k.startswith("_")}
+        metrics_str = "  ".join(f"{k}={v:.4f}" if isinstance(v, float) else f"{k}={v}"
+                                for k, v in metrics.items())
+        print(
+            f"[TRAIN] epoch {epoch} done in {ep_time}  total={total_time}  {metrics_str}",
+            flush=True,
+        )
+
+    def on_validation_epoch_end(self, trainer, pl_module):
+        if trainer.sanity_checking:
+            return
+        val_loss = trainer.callback_metrics.get("val_loss/dataloader_idx_0")
+        if val_loss is not None:
+            print(f"[VAL] epoch {trainer.current_epoch}  val_loss={val_loss:.4f}", flush=True)
+
+
+class TimeLimitCallback(Callback):
+    """Stop training cleanly before Slurm kills the job, and auto-resubmit."""
+
+    def __init__(self, time_limit_secs, resubmit_script=None):
+        super().__init__()
+        self.time_limit_secs = time_limit_secs
+        self.resubmit_script = resubmit_script  # e.g. "train.slurm"
+        self._stopped = False
+
+    def on_train_epoch_end(self, trainer, pl_module):
+        if self.time_limit_secs <= 0:
+            return
+        elapsed = time.time() - _JOB_START_TIME
+        remaining = self.time_limit_secs - elapsed
+        print(f"[TIMER] elapsed={_fmt_time(elapsed)}  remaining={_fmt_time(max(0, remaining))}", flush=True)
+        # Stop if less than 30 min remain (enough margin for checkpoint save + val)
+        if remaining < 1800:
+            print(f"[TIMER] Less than 30min remaining. Stopping training to save checkpoint.", flush=True)
+            trainer.should_stop = True
+            self._stopped = True
+
+    def on_train_end(self, trainer, pl_module):
+        if not self._stopped or not self.resubmit_script:
+            return
+        # Auto-resubmit
+        try:
+            result = subprocess.run(
+                ["sbatch", self.resubmit_script],
+                capture_output=True, text=True, cwd=os.getcwd()
+            )
+            if result.returncode == 0:
+                job_id = result.stdout.strip().split()[-1]
+                print(f"[RESUBMIT] Submitted continuation job: {job_id} (via {self.resubmit_script})", flush=True)
+            else:
+                print(f"[RESUBMIT] Failed to resubmit: {result.stderr.strip()}", flush=True)
+        except Exception as e:
+            print(f"[RESUBMIT] Error: {e}", flush=True)
 
 import wandb
 wandb.login()
@@ -137,10 +247,16 @@ def main(config):
     if config["training"]["early_stop"]:
         print_only("Instantiating EarlyStopping")
         callbacks.append(EarlyStopping(**config["training"]["early_stop"]))
-    callbacks.append(MyRichProgressBar(theme=RichProgressBarTheme()))
+    callbacks.append(SimpleProgressCallback(log_every_n_steps=50))
+    if _TIME_LIMIT_SECONDS > 0:
+        callbacks.append(TimeLimitCallback(
+            time_limit_secs=_TIME_LIMIT_SECONDS,
+            resubmit_script="train.slurm",
+        ))
 
     # Don't ask GPU if they are not available.
-    gpus = config["training"]["gpus"] if torch.cuda.is_available() else None
+    # Use "auto" so each torchrun rank picks its own GPU via LOCAL_RANK
+    gpus = "auto" if torch.cuda.is_available() else None
     distributed_backend = "cuda" if torch.cuda.is_available() else None
 
     # default logger used by trainer
@@ -148,9 +264,10 @@ def main(config):
     os.makedirs(os.path.join(logger_dir, config["exp"]["exp_name"]), exist_ok=True)
     # comet_logger = TensorBoardLogger(logger_dir, name=config["exp"]["exp_name"])
     comet_logger = WandbLogger(
-            name=config["exp"]["exp_name"], 
-            save_dir=os.path.join(logger_dir, config["exp"]["exp_name"]), 
-            project="Real-work-dataset",
+            name=config["exp"]["exp_name"],
+            save_dir=os.path.join(logger_dir, config["exp"]["exp_name"]),
+            project=os.environ.get("WANDB_PROJECT", "tiger-plus"),
+            entity=os.environ.get("WANDB_ENTITY", None),
             # offline=True
     )
 
@@ -165,12 +282,22 @@ def main(config):
         gradient_clip_val=5.0,
         logger=comet_logger,
         sync_batchnorm=True,
+        enable_progress_bar=False,
         # precision="bf16-mixed",
         # num_sanity_val_steps=0,
         # sync_batchnorm=True,
         # fast_dev_run=True,
     )
-    trainer.fit(system)
+    # Resume from last checkpoint if available
+    ckpt_path = None
+    last_ckpt = os.path.join(exp_dir, "last.ckpt")
+    if os.path.isfile(last_ckpt):
+        ckpt_path = last_ckpt
+        print_only(f"Resuming from checkpoint: {last_ckpt}")
+    else:
+        print_only("Starting training from scratch (no checkpoint found)")
+
+    trainer.fit(system, ckpt_path=ckpt_path)
     print_only("Finished Training")
     best_k = {k: v.item() for k, v in checkpoint.best_k_models.items()}
     with open(os.path.join(exp_dir, "best_k_models.json"), "w") as f:
