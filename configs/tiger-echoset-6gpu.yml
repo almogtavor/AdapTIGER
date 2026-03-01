@@ -14,7 +14,7 @@ audionet:
 loss:
   train:
     loss_func: PITLossWrapper
-    sdr_type: pairwise_neg_snr
+    sdr_type: pairwise_neg_sisdr
     config:
       pit_from: pw_mtx
       threshold_byloss: false
@@ -25,10 +25,10 @@ loss:
       pit_from: pw_mtx
       threshold_byloss: false
 
-# Training config - adjusted for 2 GPUs
+# Training config - adjusted for 6 GPUs
 training:
   system: AudioLightningModule
-  gpus: [0, 1]
+  gpus: [0, 1, 2, 3, 4, 5]
   parallel: ddp
   epochs: 25
   early_stop:
@@ -62,10 +62,10 @@ datamodule:
     sample_rate: 16000
     segment: 3.0
     normalize_audio: false
-    batch_size: 2
+    batch_size: 1
     num_workers: 4
     pin_memory: true
     persistent_workers: false
 
 exp:
-  exp_name: TIGER-EchoSet-2GPU
+  exp_name: TIGER-EchoSet-6GPU
