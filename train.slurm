@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-cd /home/yandex/APDL2526a/almogt/TIGER-plus
+cd /home/yandex/APDL2526a/$USER/TIGER-plus
 
 echo "=== Job Parameters ==="
 echo "SLURM_JOB_ID      = ${SLURM_JOB_ID:-N/A}"
@@ -32,7 +32,7 @@ mkdir -p "$TMPDIR"
 export TMP="$TMPDIR"
 export TEMP="$TMPDIR"
 
-export HF_HOME="/home/yandex/APDL2526a/almogt/.hf_cache"
+export HF_HOME="/home/yandex/APDL2526a/$USER/.hf_cache"
 export HF_DATASETS_CACHE="$HF_HOME/datasets"
 export HUGGINGFACE_HUB_CACHE="$HF_HOME/hub"
 export TORCH_HOME="$TMPDIR/torch"
