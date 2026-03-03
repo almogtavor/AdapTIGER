@@ -1,0 +1,2 @@
+exp_name,slurm_job_id,training_time,epochs,num_gpus,gpu_type,peak_gpu_mem_gb,model_params,checkpoint_mb,learning_rate,train_loss,val_loss_fn,test_si_sdri,test_sdri,test_si_sdr,test_sdr,test_si_sdri_std,test_sdri_std,test_n_samples
+TIGER-EchoSet-8GPU,156483,19h32m50s,50,8,NVIDIA RTX A6000,,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.21,12.86,12.02,12.75,2.47,2.12,2650

@@ -1,0 +1,313 @@
+"""
+TIGER evaluation script.
+
+Computes SI-SDRi and SDRi on the EchoSet test and validation sets, matching
+the paper (arXiv:2410.01469) evaluation protocol.  Per-sample results are
+saved to ``<exp_dir>/results/metrics_{test,val}.csv``, and a one-row summary
+is appended to the global ``results/table_test.csv`` and
+``results/table_validation.csv``.
+
+Usage:
+    python audio_test.py --conf_dir configs/tiger-echoset-8gpu.yml [--wandb]
+"""
+
+import csv
+import os
+import re
+import argparse
+import time
+import warnings
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+
+warnings.filterwarnings("ignore")
+
+import look2hear.datas
+import look2hear.models
+from look2hear.metrics import MetricsTracker
+from look2hear.utils import tensors_to_device
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _count_params(model):
+    return sum(p.numel() for p in model.parameters())
+
+
+def _file_size_mb(path):
+    try:
+        return os.path.getsize(path) / (1024 * 1024)
+    except OSError:
+        return None
+
+
+def _parse_training_log(exp_name):
+    """Extract metadata from the training log matching *exp_name*."""
+    meta = {}
+    # Try to find the SLURM job ID from the exp_name (format: ...-<JOB_ID>)
+    m = re.search(r"-(\d{5,})$", exp_name)
+    slurm_job_id = m.group(1) if m else None
+    meta["slurm_job_id"] = slurm_job_id or ""
+
+    log_path = None
+    if slurm_job_id:
+        candidate = f"logs/train.{slurm_job_id}.log"
+        if os.path.isfile(candidate):
+            log_path = candidate
+
+    if log_path is None:
+        # Fallback: find any log that mentions the exp_name
+        for f in sorted(Path("logs").glob("train.*.log"), reverse=True):
+            try:
+                head = f.read_text(errors="ignore")[:5000]
+                if exp_name in head or (slurm_job_id and slurm_job_id in str(f)):
+                    log_path = str(f)
+                    break
+            except OSError:
+                continue
+
+    meta["training_time"] = ""
+    meta["gpu_type"] = ""
+    meta["peak_gpu_mem_gb"] = ""
+    meta["epochs_completed"] = ""
+
+    if log_path and os.path.isfile(log_path):
+        try:
+            text = open(log_path, errors="ignore").read()
+        except OSError:
+            return meta
+
+        # GPU type
+        gpu_match = re.search(r"CUDA device \('([^']+)'\)", text)
+        if gpu_match:
+            meta["gpu_type"] = gpu_match.group(1)
+
+        # Training time from last "epoch N done ... total=XXX"
+        time_matches = re.findall(r"total=(\d+h\d+m\d+s|\d+m\d+s)", text)
+        if time_matches:
+            meta["training_time"] = time_matches[-1]
+
+        # Epochs completed (last epoch number + 1)
+        epoch_matches = re.findall(r"\[TRAIN\] epoch (\d+) done", text)
+        if epoch_matches:
+            meta["epochs_completed"] = str(int(epoch_matches[-1]) + 1)
+
+        # Peak GPU memory (if logged)
+        mem_match = re.search(r"peak_gpu_mem[_=:]\s*([\d.]+)", text)
+        if mem_match:
+            meta["peak_gpu_mem_gb"] = mem_match.group(1)
+
+    return meta
+
+
+def _evaluate_split(model, dataset, device, split_name, csv_path):
+    """Run evaluation on a dataset split. Returns MetricsTracker."""
+    metrics = MetricsTracker(save_file=csv_path)
+    n = len(dataset)
+    t0 = time.time()
+
+    with torch.no_grad():
+        for idx in range(n):
+            mix, sources, key = tensors_to_device(dataset[idx], device=device)
+            est_sources = model(mix[None]).squeeze(0)
+            metrics(mix=mix, clean=sources, estimate=est_sources, key=key)
+
+            if (idx + 1) % 100 == 0 or (idx + 1) == n:
+                elapsed = time.time() - t0
+                running = metrics.update()
+                print(
+                    f"  [{split_name}] [{idx + 1}/{n}]  "
+                    f"SI-SDRi={running['si-snr_i']:.2f} dB  "
+                    f"SDRi={running['sdr_i']:.2f} dB  "
+                    f"({elapsed:.0f}s)",
+                    flush=True,
+                )
+
+    metrics.final()
+    return metrics
+
+
+def _metrics_to_dict(metrics):
+    return {
+        "si_sdri": round(np.mean(metrics.all_sisnrs_i), 2),
+        "sdri": round(np.mean(metrics.all_sdrs_i), 2),
+        "si_sdr": round(np.mean(metrics.all_sisnrs), 2),
+        "sdr": round(np.mean(metrics.all_sdrs), 2),
+        "si_sdri_std": round(np.std(metrics.all_sisnrs_i), 2),
+        "sdri_std": round(np.std(metrics.all_sdrs_i), 2),
+        "n_samples": len(metrics.all_sisnrs),
+    }
+
+
+def _append_table_row(table_path, row_dict):
+    """Append a row to a CSV table, creating header if file is new."""
+    file_exists = os.path.isfile(table_path)
+    with open(table_path, "a", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(row_dict.keys()))
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow(row_dict)
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main(config, use_wandb: bool = False):
+    conf = config["train_conf"]
+    exp_name = conf["exp"]["exp_name"]
+    exp_dir = os.path.join(os.getcwd(), "Experiments", "checkpoint", exp_name)
+    model_path = os.path.join(exp_dir, "best_model.pth")
+    if not os.path.isfile(model_path):
+        raise FileNotFoundError(f"best_model.pth not found at {model_path}")
+
+    # ── Load model ──
+    print(f"Loading model from {model_path}")
+    model = getattr(look2hear.models, conf["audionet"]["audionet_name"]).from_pretrain(
+        model_path,
+        sample_rate=conf["datamodule"]["data_config"]["sample_rate"],
+        **conf["audionet"]["audionet_config"],
+    )
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model.to(device)
+    model.eval()
+    n_params = _count_params(model)
+    print(f"Model loaded on {device}  ({n_params:,} params)")
+
+    # ── Load datasets ──
+    datamodule = getattr(look2hear.datas, conf["datamodule"]["data_name"])(
+        **conf["datamodule"]["data_config"]
+    )
+    datamodule.setup()
+    _, val_set, test_set = datamodule.make_sets
+    print(f"Val set: {len(val_set)} samples | Test set: {len(test_set)} samples")
+
+    # ── Results dirs ──
+    per_sample_dir = os.path.join(exp_dir, "results")
+    os.makedirs(per_sample_dir, exist_ok=True)
+    os.makedirs("results", exist_ok=True)
+
+    # ── Optionally init W&B ──
+    wandb_run = None
+    if use_wandb:
+        import wandb
+        wandb_run = wandb.init(
+            project=os.environ.get("WANDB_PROJECT", "tiger-plus"),
+            entity=os.environ.get("WANDB_ENTITY", None),
+            name=f"{exp_name}-eval",
+            job_type="evaluation",
+            config=conf,
+        )
+
+    # ── Evaluate test set ──
+    print("\n=== Evaluating TEST set ===")
+    test_metrics = _evaluate_split(
+        model, test_set, device, "test",
+        os.path.join(per_sample_dir, "metrics_test.csv"),
+    )
+    test_results = _metrics_to_dict(test_metrics)
+
+    # ── Evaluate validation set ──
+    print("\n=== Evaluating VALIDATION set ===")
+    val_metrics = _evaluate_split(
+        model, val_set, device, "val",
+        os.path.join(per_sample_dir, "metrics_val.csv"),
+    )
+    val_results = _metrics_to_dict(val_metrics)
+
+    # ── Collect training metadata ──
+    log_meta = _parse_training_log(exp_name)
+    ckpt_size_mb = _file_size_mb(model_path)
+
+    # Read peak_gpu_mem from training metadata file if available
+    meta_file = os.path.join(exp_dir, "train_metadata.json")
+    if os.path.isfile(meta_file):
+        import json
+        try:
+            saved_meta = json.load(open(meta_file))
+            if not log_meta["peak_gpu_mem_gb"] and "peak_gpu_mem_gb" in saved_meta:
+                log_meta["peak_gpu_mem_gb"] = saved_meta["peak_gpu_mem_gb"]
+        except Exception:
+            pass
+
+    common_cols = {
+        "exp_name": exp_name,
+        "slurm_job_id": log_meta["slurm_job_id"],
+        "training_time": log_meta["training_time"],
+        "epochs": log_meta["epochs_completed"] or conf["training"].get("epochs", ""),
+        "num_gpus": len(conf["training"].get("gpus", [])),
+        "gpu_type": log_meta["gpu_type"],
+        "peak_gpu_mem_gb": log_meta["peak_gpu_mem_gb"],
+        "model_params": n_params,
+        "checkpoint_mb": round(ckpt_size_mb, 1) if ckpt_size_mb else "",
+        "learning_rate": conf["optimizer"].get("lr", ""),
+        "train_loss": conf["loss"]["train"].get("sdr_type", ""),
+        "val_loss_fn": conf["loss"]["val"].get("sdr_type", ""),
+    }
+
+    # ── Write table rows ──
+    test_row = {**common_cols, **{f"test_{k}": v for k, v in test_results.items()}}
+    val_row = {**common_cols, **{f"val_{k}": v for k, v in val_results.items()}}
+
+    _append_table_row("results/table_test.csv", test_row)
+    _append_table_row("results/table_validation.csv", val_row)
+
+    # ── Print summary ──
+    print("\n=== Final Results ===")
+    print(f"  TEST  - SI-SDRi: {test_results['si_sdri']:.2f} +/- {test_results['si_sdri_std']:.2f} dB  |  SDRi: {test_results['sdri']:.2f} +/- {test_results['sdri_std']:.2f} dB")
+    print(f"  VAL   - SI-SDRi: {val_results['si_sdri']:.2f} +/- {val_results['si_sdri_std']:.2f} dB  |  SDRi: {val_results['sdri']:.2f} +/- {val_results['sdri_std']:.2f} dB")
+    print(f"  Params: {n_params:,}  |  Checkpoint: {ckpt_size_mb:.1f} MB" if ckpt_size_mb else f"  Params: {n_params:,}")
+    print(f"  Table rows appended to results/table_test.csv and results/table_validation.csv")
+
+    # ── Log to W&B ──
+    if wandb_run is not None:
+        wandb_run.summary.update({
+            "test/si_sdri": test_results["si_sdri"],
+            "test/sdri": test_results["sdri"],
+            "test/si_sdr": test_results["si_sdr"],
+            "test/sdr": test_results["sdr"],
+            "val/si_sdri": val_results["si_sdri"],
+            "val/sdri": val_results["sdri"],
+            "val/si_sdr": val_results["si_sdr"],
+            "val/sdr": val_results["sdr"],
+            "model/params": n_params,
+        })
+        wandb_run.finish()
+        print("Results logged to W&B")
+
+    return {"test": test_results, "val": val_results}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Evaluate TIGER on EchoSet test & val sets")
+    parser.add_argument(
+        "--conf_dir",
+        default="configs/tiger-echoset-8gpu.yml",
+        help="Path to the training config YAML",
+    )
+    parser.add_argument(
+        "--wandb",
+        action="store_true",
+        help="Log evaluation results to Weights & Biases",
+    )
+    parser.add_argument(
+        "--exp_name",
+        default=None,
+        help="Override exp_name (e.g. TIGER-EchoSet-8GPU-156483) to evaluate a specific run",
+    )
+    args = parser.parse_args()
+
+    with open(args.conf_dir) as f:
+        train_conf = yaml.safe_load(f)
+
+    if args.exp_name:
+        train_conf["exp"]["exp_name"] = args.exp_name
+
+    config = {"train_conf": train_conf}
+    config["train_conf"].setdefault("main_args", {})
+    main(config, use_wandb=args.wandb)
