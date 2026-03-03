@@ -35,7 +35,6 @@ parser.add_argument("--conf_dir",
 
 
 compute_metrics = ["si_sdr", "sdr"]
-os.environ['CUDA_VISIBLE_DEVICES'] = "8"
 
 def main(config):
     metricscolumn = MyMetricsTextColumn(style=RichProgressBarTheme.metrics)
@@ -52,20 +51,41 @@ def main(config):
         metricscolumn
     )
     # import pdb; pdb.set_trace()
-    config["train_conf"]["main_args"]["exp_dir"] = os.path.join(
-        os.getcwd(), "Experiments", "checkpoint", config["train_conf"]["exp"]["exp_name"]
-    )
+
     model_path = os.path.join(config["train_conf"]["main_args"]["exp_dir"], "best_model.pth")
     # import pdb; pdb.set_trace()
     # conf["train_conf"]["masknet"].update({"n_src": 2})
-    model =  getattr(look2hear.models, config["train_conf"]["audionet"]["audionet_name"]).from_pretrain(
-        model_path,
+
+    import torch
+
+    ModelCls = getattr(
+        look2hear.models,
+        config["train_conf"]["audionet"]["audionet_name"]
+    )
+
+    model = ModelCls(
         sample_rate=config["train_conf"]["datamodule"]["data_config"]["sample_rate"],
         **config["train_conf"]["audionet"]["audionet_config"],
     )
-    if config["train_conf"]["training"]["gpus"]:
-        device = "cuda"
-        model.to(device)
+
+    state = torch.load(model_path, map_location="cpu")
+
+    if isinstance(state, dict) and "state_dict" in state:
+        state_dict = state["state_dict"]
+    else:
+        state_dict = state
+
+    if any(k.startswith("audio_model.") for k in state_dict.keys()):
+        state_dict = {
+            k.replace("audio_model.", "", 1): v
+            for k, v in state_dict.items()
+        }
+
+    model.load_state_dict(state_dict, strict=True)
+    model.eval()
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model.to(device)
     model_device = next(model.parameters()).device
     datamodule: object = getattr(look2hear.datas, config["train_conf"]["datamodule"]["data_name"])(
         **config["train_conf"]["datamodule"]["data_config"]
@@ -114,3 +134,4 @@ if __name__ == "__main__":
     arg_dic["train_conf"] = train_conf
     # print(arg_dic)
     main(arg_dic)
+    
