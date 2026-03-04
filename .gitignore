@@ -205,3 +205,22 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# TIGER+ project
+DataPreProcess/
+Experiments/
+tmp/
+logs/
+CLAUDE.md
+monitor_and_eval.sh
+tests/
+
+# Audio / model artifacts
+*.wav
+*.flac
+*.mp3
+*.ckpt
+*.pth
+
+# W&B
+wandb/

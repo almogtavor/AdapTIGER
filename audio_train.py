@@ -125,7 +125,9 @@ class TimeLimitCallback(Callback):
     def on_train_end(self, trainer, pl_module):
         if not self._stopped or not self.resubmit_script:
             return
-        # Auto-resubmit
+        if not trainer.is_global_zero:
+            return
+        # Auto-resubmit (rank 0 only)
         try:
             result = subprocess.run(
                 ["sbatch", self.resubmit_script],
