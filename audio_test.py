@@ -99,29 +99,42 @@ def main(config):
     metrics = MetricsTracker(
         save_file=os.path.join(ex_save_dir, "metrics.csv"))
     torch.no_grad().__enter__()
-    with progress: 
+    with torch.no_grad(), progress:
         for idx in progress.track(range(len(test_set))):
+            mix, sources, key = tensors_to_device(
+                test_set[idx], device=model_device
+            )
+
+            est_sources = model(mix[None]).squeeze(0)
+
+            # compute metrics for every sample
+            metrics(
+                mix=mix,
+                clean=sources,
+                estimate=est_sources,
+                key=key,
+            )
+
+            if idx % 50 == 0:
+                try:
+                    metricscolumn.update(metrics.update())
+                except:
+                    pass
+
+            # keep your example saving only for idx 825
             if idx == 825:
-                # Forward the network on the mixture.
-                mix, sources, key = tensors_to_device(test_set[idx],
-                                                        device=model_device)
-                est_sources = model(mix[None])
-                mix_np = mix
-                sources_np = sources
-                est_sources_np = est_sources.squeeze(0)
-                # metrics(mix=mix_np,
-                #         clean=sources_np,
-                #         estimate=est_sources_np,
-                #         key=key)
-                save_dir = os.path.join("./result/TIGER", "idx{}".format(idx))
-                # est_sources_np = normalize_tensor_wav(est_sources_np)
-                for i in range(est_sources_np.shape[0]):
-                    os.makedirs(os.path.join(save_dir, "s{}/".format(i + 1)), exist_ok=True)
-                    # torchaudio.save(os.path.join(save_dir, "s{}/".format(i + 1)) + key, est_sources_np[i].unsqueeze(0).cpu(), 16000)
-                    torchaudio.save(os.path.join(save_dir, "s{}/".format(i + 1)) + key.split("/")[-1], est_sources_np[i].unsqueeze(0).cpu(), 16000)
+                save_dir = os.path.join("./result/TIGER", f"idx{idx}")
+                for i in range(est_sources.shape[0]):
+                    os.makedirs(os.path.join(save_dir, f"s{i+1}"), exist_ok=True)
+                    torchaudio.save(
+                        os.path.join(save_dir, f"s{i+1}", key.split("/")[-1]),
+                        est_sources[i].unsqueeze(0).cpu(),
+                        16000,
+                    )
                 # if idx % 50 == 0:
                 #     metricscolumn.update(metrics.update())
-    metrics.final()
+    final_results = metrics.final()
+    print("Final evaluation results:", final_results)
 
 
 if __name__ == "__main__":
@@ -134,4 +147,3 @@ if __name__ == "__main__":
     arg_dic["train_conf"] = train_conf
     # print(arg_dic)
     main(arg_dic)
-    
