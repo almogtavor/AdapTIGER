@@ -46,7 +46,7 @@ if ! $PY -c "import soundfile" 2>/dev/null; then
     PY="$LOCAL_VENV/bin/python"
     curl -sS https://bootstrap.pypa.io/get-pip.py | "$PY"
     $PY -m pip install --upgrade pip wheel "setuptools<81"
-    $PY -m pip install --no-cache-dir --prefer-binary -r requirements.txt
+    $PY -m pip install --no-cache-dir --prefer-binary -r "$PWD/requirements.txt"
 fi
 echo "Python: $PY ($($PY -V 2>&1))"
 

@@ -77,7 +77,7 @@ if ! $PY -c "import torch" 2>/dev/null; then
     PY="$LOCAL_VENV/bin/python"
     curl -sS https://bootstrap.pypa.io/get-pip.py | "$PY"
     $PY -m pip install --upgrade pip wheel "setuptools<81"
-    $PY -m pip install --no-cache-dir --prefer-binary -r requirements.txt
+    $PY -m pip install --no-cache-dir --prefer-binary -r "$PWD/requirements.txt"
 fi
 echo "Python: $PY ($($PY -V 2>&1))"
 
@@ -101,7 +101,7 @@ echo "======================================"
 # ── Download dataset if needed ──
 if [[ ! -f "DataPreProcess/EchoSet/train/mix.json" ]]; then
     echo "Dataset not found, downloading EchoSet from HuggingFace..."
-    $PY download_echoset.py --output_dir DataPreProcess/EchoSet
+    $PY download_datasets.py --datasets echoset
 fi
 
 # ── Unset SLURM env vars so Lightning handles DDP spawning internally ──
