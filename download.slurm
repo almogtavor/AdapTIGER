@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=echoset-dl
+#SBATCH --job-name=tiger-download
 #SBATCH --partition=killable
-#SBATCH --time=4:00:00
+#SBATCH --time=12:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
+#SBATCH --mem=32G
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=16G
 #SBATCH --output=logs/download.%j.log
 #SBATCH --error=logs/download.%j.log
 #SBATCH --export=ALL
@@ -14,57 +14,53 @@ set -euo pipefail
 
 cd /home/yandex/APDL2526a/$USER/TIGER-plus
 
-echo "=== EchoSet Download Job ==="
-echo "SLURM_JOB_ID   = ${SLURM_JOB_ID:-N/A}"
-echo "SLURM_NODELIST = ${SLURM_NODELIST:-N/A}"
-echo "Working dir    = $(pwd)"
-echo "============================"
+echo "=== Dataset Download ==="
+echo "SLURM_JOB_ID = ${SLURM_JOB_ID:-N/A}"
+echo "Started at   = $(date)"
+echo "========================"
 
-# ---------- Redirect caches to project area (home dir has quota) ----------
-export TMPDIR="$PWD/tmp"
+mkdir -p logs
+
+# ── Environment setup ──
+export TMPDIR="/tmp/tiger-download-${SLURM_JOB_ID:-$$}"
 mkdir -p "$TMPDIR"
+export TMP="$TMPDIR"
+export TEMP="$TMPDIR"
+
 export HF_HOME="/home/yandex/APDL2526a/$USER/.hf_cache"
-mkdir -p "$HF_HOME/hub" "$HF_HOME/datasets"
 export HF_DATASETS_CACHE="$HF_HOME/datasets"
 export HUGGINGFACE_HUB_CACHE="$HF_HOME/hub"
 export PYTHONUNBUFFERED=1
 
-# ---------- Find Python ----------
-PY_SYS="$(command -v python3.10 || command -v python3.11 || command -v python3 || true)"
-if [[ -z "${PY_SYS}" ]]; then
-    echo "ERROR: python3 not found."
-    exit 1
+# ── Load .env (contains HUGGINGFACE_HUB_TOKEN) ──
+if [[ -f .env ]]; then
+    set -a && source .env && set +a
 fi
 
-# ---------- Setup venv ----------
-VENV_DIR="$PWD/venv"
-if [[ ! -x "$VENV_DIR/bin/python" ]]; then
-    echo "Creating venv at $VENV_DIR..."
-    "$PY_SYS" -m venv --without-pip "$VENV_DIR"
-    curl -sS https://bootstrap.pypa.io/get-pip.py | "$VENV_DIR/bin/python"
+# ── Python venv ──
+PY="$PWD/venv/bin/python"
+if ! $PY -c "import soundfile" 2>/dev/null; then
+    echo "NFS venv incompatible, building local venv..."
+    LOCAL_VENV="$TMPDIR/venv"
+    python3 -m venv --without-pip "$LOCAL_VENV"
+    PY="$LOCAL_VENV/bin/python"
+    curl -sS https://bootstrap.pypa.io/get-pip.py | "$PY"
+    $PY -m pip install --upgrade pip wheel "setuptools<81"
+    $PY -m pip install --no-cache-dir --prefer-binary -r requirements.txt
+fi
+echo "Python: $PY ($($PY -V 2>&1))"
+
+# ── Download datasets ──
+# Pass specific datasets via DATASETS env var, e.g.: DATASETS="echoset lrs2"
+# Default: download all datasets
+DATASETS="${DATASETS:-all}"
+
+echo "Datasets to download: $DATASETS"
+if [[ "$DATASETS" == "all" ]]; then
+    $PY download_datasets.py --datasets all
+else
+    $PY download_datasets.py --datasets $DATASETS
 fi
 
-PY="$VENV_DIR/bin/python"
-echo "Using python: $PY ($($PY -V))"
-
-# ---------- Ensure deps ----------
-if ! $PY -c "import datasets; import soundfile" 2>/dev/null; then
-    echo "Installing missing dependencies..."
-    $PY -m pip install --no-cache-dir datasets soundfile tqdm numpy
-fi
-
-# ---------- Download ----------
-echo "Starting EchoSet download..."
-$PY download_echoset.py --output_dir DataPreProcess/EchoSet
-
-echo "=== Download complete ==="
-echo "Verifying output..."
-for split in train val test; do
-    if [[ -f "DataPreProcess/EchoSet/$split/mix.json" ]]; then
-        count=$($PY -c "import json; print(len(json.load(open('DataPreProcess/EchoSet/$split/mix.json'))))")
-        echo "$split: $count samples"
-    else
-        echo "$split: MISSING mix.json!"
-    fi
-done
-echo "Done!"
+echo "=== Download finished at $(date) ==="
+echo "SUCCESS: Download complete!"
