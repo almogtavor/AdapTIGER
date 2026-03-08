@@ -168,11 +168,13 @@ def main(config, use_wandb: bool = False):
 
     # ── Load model ──
     print(f"Loading model from {model_path}")
-    model = getattr(look2hear.models, conf["audionet"]["audionet_name"]).from_pretrain(
-        model_path,
+    model_class = getattr(look2hear.models, conf["audionet"]["audionet_name"])
+    model = model_class(
         sample_rate=conf["datamodule"]["data_config"]["sample_rate"],
         **conf["audionet"]["audionet_config"],
     )
+    ckpt = torch.load(model_path, map_location="cpu", weights_only=False)
+    model.load_state_dict(ckpt["state_dict"])
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
     model.eval()

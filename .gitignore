@@ -140,6 +140,7 @@ celerybeat.pid
 .venv
 env/
 venv/
+venv3_12/
 ENV/
 env.bak/
 venv.bak/
@@ -210,6 +211,12 @@ __marimo__/
 DataPreProcess/
 Experiments/
 tmp/
+.venv-*/
+.hf_cache/
+.torch_cache/
+.wandb/
+.wandb_cache/
+.wandb_data/
 logs/
 CLAUDE.md
 monitor_and_eval.sh

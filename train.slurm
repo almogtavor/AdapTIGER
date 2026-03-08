@@ -8,7 +8,7 @@
 #SBATCH --gres=gpu:8
 #SBATCH --output=logs/train.%j.log
 #SBATCH --error=logs/train.%j.log
-#SBATCH --nodelist=n-601,n-602
+#SBATCH --nodelist=n-501,n-502,n-503,n-601,n-602
 #SBATCH --export=ALL
 
 set -euo pipefail
@@ -28,15 +28,15 @@ mkdir -p logs
 
 # ── Environment setup ──
 # Use local /tmp for temp files to avoid NFS cleanup errors
-export TMPDIR="/tmp/tiger-train-${SLURM_JOB_ID:-$$}"
+export TMPDIR="$PWD/tmp/${SLURM_JOB_ID:-$$}"
 mkdir -p "$TMPDIR"
 export TMP="$TMPDIR"
 export TEMP="$TMPDIR"
 
-export HF_HOME="/home/yandex/APDL2526a/$USER/.hf_cache"
+export HF_HOME="$PWD/.hf_cache"
 export HF_DATASETS_CACHE="$HF_HOME/datasets"
 export HUGGINGFACE_HUB_CACHE="$HF_HOME/hub"
-export TORCH_HOME="$TMPDIR/torch"
+export TORCH_HOME="$PWD/.torch_cache"
 mkdir -p "$TORCH_HOME"
 export PYTHONUNBUFFERED=1
 export TOKENIZERS_PARALLELISM=false
@@ -57,27 +57,38 @@ fi
 # ── W&B setup ──
 export WANDB_PROJECT="${WANDB_PROJECT:-tiger-plus}"
 export WANDB_ENTITY="${WANDB_ENTITY:-selective-entropy-knowledge-distillation}"
-export WANDB_DIR="$TMPDIR/wandb"
+export WANDB_DIR="$PWD/.wandb"
 mkdir -p "$WANDB_DIR"
-export WANDB_CACHE_DIR="$TMPDIR/wandb_cache"
+export WANDB_CACHE_DIR="$PWD/.wandb_cache"
 mkdir -p "$WANDB_CACHE_DIR"
-export WANDB_DATA_DIR="$TMPDIR/wandb_data"
+export WANDB_DATA_DIR="$PWD/.wandb_data"
 mkdir -p "$WANDB_DATA_DIR"
 export WANDB_MODE="${WANDB_MODE:-online}"
 
 # ── Python venv ──
-# The NFS venv (./venv) was built on c-005 (Python 3.12). SLURM nodes may
-# have a different Python version, so try the NFS venv first; if it fails,
-# build a local venv on /tmp for this node.
-PY="$PWD/venv/bin/python"
-if ! $PY -c "import torch" 2>/dev/null; then
-    echo "NFS venv incompatible with $(python3 -V 2>&1) on $(hostname). Building local venv..."
-    LOCAL_VENV="$TMPDIR/venv"
-    python3 -m venv --without-pip "$LOCAL_VENV"
-    PY="$LOCAL_VENV/bin/python"
-    curl -sS https://bootstrap.pypa.io/get-pip.py | "$PY"
-    $PY -m pip install --upgrade pip wheel "setuptools<81"
-    $PY -m pip install --no-cache-dir --prefer-binary -r "$PWD/requirements.txt"
+# Two venvs live in the project dir:
+#   ./venv3_12  — built on Python 3.12 (e.g. c-005)
+#   ./venv      — built on Python 3.10 (SLURM nodes)
+# Try venv3_12 first, then venv. If neither works, build ./venv for this node.
+PY=""
+for CANDIDATE in "$PWD/venv3_12/bin/python" "$PWD/venv/bin/python"; do
+    if [[ -x "$CANDIDATE" ]] && "$CANDIDATE" -c "import torch" 2>/dev/null; then
+        PY="$CANDIDATE"
+        break
+    fi
+done
+
+if [[ -z "$PY" ]]; then
+    echo "No working venv found. Building ./venv for $(python3 -V 2>&1)..."
+    rm -rf "$PWD/venv"
+    python3 -m venv --without-pip "$PWD/venv"
+    curl -sS https://bootstrap.pypa.io/get-pip.py | "$PWD/venv/bin/python"
+    "$PWD/venv/bin/python" -m pip install --upgrade pip wheel "setuptools<81"
+    # Install requirements excluding pip-system-certs (it corrupts pip's CA
+    # bundle mid-install, causing TLS errors on fresh venvs)
+    "$PWD/venv/bin/python" -m pip install --no-cache-dir --prefer-binary \
+        $(grep -v '^pip-system-certs' "$PWD/requirements.txt" | tr '\n' ' ')
+    PY="$PWD/venv/bin/python"
 fi
 echo "Python: $PY ($($PY -V 2>&1))"
 
