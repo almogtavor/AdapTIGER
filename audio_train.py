@@ -53,9 +53,13 @@ class SimpleProgressCallback(Callback):
         self.log_every_n_steps = log_every_n_steps
         self._train_start = None
         self._epoch_start = None
+        self._last_log_time = None
 
     def on_train_start(self, trainer, pl_module):
         self._train_start = time.time()
+        self._last_log_time = self._train_start
+        if not trainer.is_global_zero:
+            return
         total_epochs = trainer.max_epochs or "?"
         print(f"[TRAIN] Starting training for {total_epochs} epochs", flush=True)
 
@@ -63,11 +67,16 @@ class SimpleProgressCallback(Callback):
         self._epoch_start = time.time()
 
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        if not trainer.is_global_zero:
+            return
         step = batch_idx + 1
         total = trainer.num_training_batches
         if step % self.log_every_n_steps != 0 and step != total:
             return
-        elapsed = _fmt_time(time.time() - self._train_start)
+        now = time.time()
+        step_time = _fmt_time(now - self._last_log_time)
+        self._last_log_time = now
+        elapsed = _fmt_time(now - self._train_start)
         epoch = trainer.current_epoch
         max_ep = trainer.max_epochs or "?"
         left = total - step
@@ -75,11 +84,13 @@ class SimpleProgressCallback(Callback):
         loss_str = f"  loss={loss:.4f}" if loss is not None else ""
         print(
             f"[TRAIN] epoch {epoch}/{max_ep}  step {step}/{total}  "
-            f"left={left}  elapsed={elapsed}{loss_str}",
+            f"left={left}  elapsed={elapsed}  step_time={step_time}{loss_str}",
             flush=True,
         )
 
     def on_train_epoch_end(self, trainer, pl_module):
+        if not trainer.is_global_zero:
+            return
         ep_time = _fmt_time(time.time() - self._epoch_start)
         total_time = _fmt_time(time.time() - self._train_start)
         epoch = trainer.current_epoch
@@ -94,7 +105,7 @@ class SimpleProgressCallback(Callback):
         )
 
     def on_validation_epoch_end(self, trainer, pl_module):
-        if trainer.sanity_checking:
+        if trainer.sanity_checking or not trainer.is_global_zero:
             return
         val_loss = trainer.callback_metrics.get("val_loss/dataloader_idx_0")
         if val_loss is not None:
@@ -125,7 +136,9 @@ class TimeLimitCallback(Callback):
     def on_train_end(self, trainer, pl_module):
         if not self._stopped or not self.resubmit_script:
             return
-        # Auto-resubmit
+        if not trainer.is_global_zero:
+            return
+        # Auto-resubmit (rank 0 only)
         try:
             result = subprocess.run(
                 ["sbatch", self.resubmit_script],
@@ -189,6 +202,15 @@ def main(config):
                 ),
                 "interval": "step",
             }
+
+    # Append SLURM job ID to exp_name for unique checkpoint dirs per run.
+    # TIGER_ORIGINAL_JOB_ID persists across auto-resubmits so the checkpoint
+    # dir stays the same when training resumes in a new SLURM job.
+    slurm_job_id = (os.environ.get("TIGER_ORIGINAL_JOB_ID")
+                    or os.environ.get("SLURM_JOB_ID_SAVED")
+                    or os.environ.get("SLURM_JOB_ID"))
+    if slurm_job_id:
+        config["exp"]["exp_name"] = f"{config['exp']['exp_name']}-{slurm_job_id}"
 
     # Just after instantiating, save the args. Easy loading in the future.
     config["main_args"]["exp_dir"] = os.path.join(
@@ -299,6 +321,18 @@ def main(config):
 
     trainer.fit(system, ckpt_path=ckpt_path)
     print_only("Finished Training")
+
+    # Save training metadata (peak GPU memory, etc.)
+    if torch.cuda.is_available():
+        peak_mem_bytes = torch.cuda.max_memory_allocated()
+        peak_mem_gb = round(peak_mem_bytes / (1024**3), 2)
+        print_only(f"[INFO] peak_gpu_mem={peak_mem_gb} GB")
+        meta_path = os.path.join(exp_dir, "train_metadata.json")
+        try:
+            import json as _json
+            _json.dump({"peak_gpu_mem_gb": peak_mem_gb}, open(meta_path, "w"))
+        except Exception:
+            pass
     best_k = {k: v.item() for k, v in checkpoint.best_k_models.items()}
     with open(os.path.join(exp_dir, "best_k_models.json"), "w") as f:
         json.dump(best_k, f, indent=0)
@@ -309,6 +343,10 @@ def main(config):
 
     to_save = system.audio_model.serialize()
     torch.save(to_save, os.path.join(exp_dir, "best_model.pth"))
+
+    # Auto-evaluate best model on test set and log to W&B
+    from run_eval_after_train import run as run_eval
+    run_eval(config)
 
 
 if __name__ == "__main__":

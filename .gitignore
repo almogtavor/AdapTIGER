@@ -140,6 +140,7 @@ celerybeat.pid
 .venv
 env/
 venv/
+venv3_12/
 ENV/
 env.bak/
 venv.bak/
@@ -205,5 +206,28 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
-tmp/
+
+# TIGER+ project
+DataPreProcess/
 Experiments/
+tmp/
+.venv-*/
+.hf_cache/
+.torch_cache/
+.wandb/
+.wandb_cache/
+.wandb_data/
+logs/
+CLAUDE.md
+monitor_and_eval.sh
+tests/
+
+# Audio / model artifacts
+*.wav
+*.flac
+*.mp3
+*.ckpt
+*.pth
+
+# W&B
+wandb/

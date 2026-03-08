@@ -5,9 +5,10 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --mem=32G
-#SBATCH --gres=gpu:6
+#SBATCH --gres=gpu:8
 #SBATCH --output=logs/train.%j.log
 #SBATCH --error=logs/train.%j.log
+#SBATCH --nodelist=n-501,n-502,n-503,n-601,n-602
 #SBATCH --export=ALL
 
 set -euo pipefail
@@ -27,19 +28,26 @@ mkdir -p logs
 
 # ── Environment setup ──
 # Use local /tmp for temp files to avoid NFS cleanup errors
-export TMPDIR="/tmp/tiger-train-${SLURM_JOB_ID:-$$}"
+export TMPDIR="$PWD/tmp/${SLURM_JOB_ID:-$$}"
 mkdir -p "$TMPDIR"
 export TMP="$TMPDIR"
 export TEMP="$TMPDIR"
 
-export HF_HOME="/home/yandex/APDL2526a/$USER/.hf_cache"
+export HF_HOME="$PWD/.hf_cache"
 export HF_DATASETS_CACHE="$HF_HOME/datasets"
 export HUGGINGFACE_HUB_CACHE="$HF_HOME/hub"
-export TORCH_HOME="$TMPDIR/torch"
+export TORCH_HOME="$PWD/.torch_cache"
 mkdir -p "$TORCH_HOME"
 export PYTHONUNBUFFERED=1
 export TOKENIZERS_PARALLELISM=false
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+
+# ── Auto-resubmit: preserve original job ID across continuation jobs ──
+export TIGER_ORIGINAL_JOB_ID="${TIGER_ORIGINAL_JOB_ID:-${SLURM_JOB_ID}}"
+# Stop 30min before 24h wall time so checkpoint can be saved (23h = 82800s)
+export TIGER_TIME_LIMIT_SECS="${TIGER_TIME_LIMIT_SECS:-82800}"
+echo "TIGER_ORIGINAL_JOB_ID = $TIGER_ORIGINAL_JOB_ID"
+echo "TIGER_TIME_LIMIT_SECS = $TIGER_TIME_LIMIT_SECS"
 
 # ── Load .env (contains WANDB_API_KEY, HUGGINGFACE_HUB_TOKEN) ──
 if [[ -f .env ]]; then
@@ -49,40 +57,51 @@ fi
 # ── W&B setup ──
 export WANDB_PROJECT="${WANDB_PROJECT:-tiger-plus}"
 export WANDB_ENTITY="${WANDB_ENTITY:-selective-entropy-knowledge-distillation}"
-export WANDB_DIR="$TMPDIR/wandb"
+export WANDB_DIR="$PWD/.wandb"
 mkdir -p "$WANDB_DIR"
-export WANDB_CACHE_DIR="$TMPDIR/wandb_cache"
+export WANDB_CACHE_DIR="$PWD/.wandb_cache"
 mkdir -p "$WANDB_CACHE_DIR"
-export WANDB_DATA_DIR="$TMPDIR/wandb_data"
+export WANDB_DATA_DIR="$PWD/.wandb_data"
 mkdir -p "$WANDB_DATA_DIR"
 export WANDB_MODE="${WANDB_MODE:-online}"
 
 # ── Python venv ──
-# The NFS venv (./venv) was built on c-005 (Python 3.12). SLURM nodes may
-# have a different Python version, so try the NFS venv first; if it fails,
-# build a local venv on /tmp for this node.
-PY="$PWD/venv/bin/python"
-if ! $PY -c "import torch" 2>/dev/null; then
-    echo "NFS venv incompatible with $(python3 -V 2>&1) on $(hostname). Building local venv..."
-    LOCAL_VENV="$TMPDIR/venv"
-    python3 -m venv --without-pip "$LOCAL_VENV"
-    PY="$LOCAL_VENV/bin/python"
-    curl -sS https://bootstrap.pypa.io/get-pip.py | "$PY"
-    $PY -m pip install --upgrade pip wheel "setuptools<81"
-    $PY -m pip install --no-cache-dir --prefer-binary -r requirements.txt
+# Two venvs live in the project dir:
+#   ./venv3_12  — built on Python 3.12 (e.g. c-005)
+#   ./venv      — built on Python 3.10 (SLURM nodes)
+# Try venv3_12 first, then venv. If neither works, build ./venv for this node.
+PY=""
+for CANDIDATE in "$PWD/venv3_12/bin/python" "$PWD/venv/bin/python"; do
+    if [[ -x "$CANDIDATE" ]] && "$CANDIDATE" -c "import torch" 2>/dev/null; then
+        PY="$CANDIDATE"
+        break
+    fi
+done
+
+if [[ -z "$PY" ]]; then
+    echo "No working venv found. Building ./venv for $(python3 -V 2>&1)..."
+    rm -rf "$PWD/venv"
+    python3 -m venv --without-pip "$PWD/venv"
+    curl -sS https://bootstrap.pypa.io/get-pip.py | "$PWD/venv/bin/python"
+    "$PWD/venv/bin/python" -m pip install --upgrade pip wheel "setuptools<81"
+    # Install requirements excluding pip-system-certs (it corrupts pip's CA
+    # bundle mid-install, causing TLS errors on fresh venvs)
+    "$PWD/venv/bin/python" -m pip install --no-cache-dir --prefer-binary \
+        $(grep -v '^pip-system-certs' "$PWD/requirements.txt" | tr '\n' ' ')
+    PY="$PWD/venv/bin/python"
 fi
 echo "Python: $PY ($($PY -V 2>&1))"
 
-# ── 4-GPU DDP setup ──
+# ── 8-GPU DDP setup ──
 # Disable P2P in case GPUs span different PCIe bridges (safe on all GPU types)
 export NCCL_P2P_DISABLE=1
 export NCCL_SHM_DISABLE=0
 echo "SLURM-allocated CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-not set}"
 
 # ── Config file ──
-CONFIG_FILE="${CONFIG_FILE:-configs/tiger-echoset-6gpu.yml}"
+CONFIG_FILE="${CONFIG_FILE:-configs/tiger-echoset-8gpu.yml}"
 
-echo "=== TIGER Training (4-GPU DDP) ==="
+echo "=== TIGER Training (8-GPU DDP) ==="
 echo "Python: $PY ($($PY -V 2>&1))"
 echo "Config: $CONFIG_FILE"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-not set}"
@@ -93,14 +112,15 @@ echo "======================================"
 # ── Download dataset if needed ──
 if [[ ! -f "DataPreProcess/EchoSet/train/mix.json" ]]; then
     echo "Dataset not found, downloading EchoSet from HuggingFace..."
-    $PY download_echoset.py --output_dir DataPreProcess/EchoSet
+    $PY download_datasets.py --datasets echoset
 fi
 
 # ── Unset SLURM env vars so Lightning handles DDP spawning internally ──
 # Lightning auto-detects SLURM and limits to SLURM_NTASKS processes.
 # Since we want Lightning to spawn DDP workers (not srun), clear these.
 SAVED_CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES}"
-for v in SLURM_NTASKS SLURM_JOB_NAME SLURM_LOCALID SLURM_PROCID SLURM_NODEID; do
+export SLURM_JOB_ID_SAVED="${SLURM_JOB_ID}"
+for v in SLURM_NTASKS SLURM_JOB_NAME SLURM_LOCALID SLURM_PROCID SLURM_NODEID SLURM_JOB_ID; do
     unset "$v"
 done
 export CUDA_VISIBLE_DEVICES="$SAVED_CUDA_VISIBLE_DEVICES"
