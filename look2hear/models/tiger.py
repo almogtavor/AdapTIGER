@@ -515,12 +515,14 @@ class TIGER(BaseModel):
         upsampling_depth=4,
         att_n_head=4,
         att_hid_chan=4,
-        att_kernel_size=8, 
+        att_kernel_size=8,
         att_stride=1,
-        win=2048, 
+        win=2048,
         stride=512,
         num_sources=2,
         sample_rate=44100,
+        adaptive_boundaries=False,
+        boundary_tau=1.0,
     ):
         super(TIGER, self).__init__(sample_rate=sample_rate)
         
@@ -545,23 +547,53 @@ class TIGER(BaseModel):
         self.band_width.append(self.enc_dim - np.sum(self.band_width))
         self.nband = len(self.band_width)
         print(self.band_width)
-        
-        self.BN = nn.ModuleList([])
-        for i in range(self.nband):
-            self.BN.append(nn.Sequential(nn.GroupNorm(1, self.band_width[i]*2, self.eps),
-                                         nn.Conv1d(self.band_width[i]*2, self.feature_dim, 1)
-                                        )
-                          )
 
-        self.separator = Recurrent(self.feature_dim, in_channels, self.nband, upsampling_depth, att_n_head, att_hid_chan, att_kernel_size, att_stride, num_blocks)       
-        
-        self.mask = nn.ModuleList([])
-        for i in range(self.nband):
-            self.mask.append(nn.Sequential(
-                                           nn.PReLU(),
-                                           nn.Conv1d(self.feature_dim, self.band_width[i]*4*num_sources, 1, groups=num_sources)
-                                          )
-                            )
+        self.adaptive_boundaries = adaptive_boundaries
+
+        if self.adaptive_boundaries:
+            init_widths = torch.tensor(self.band_width, dtype=torch.float32)
+            self.boundary_logits = nn.Parameter(torch.log(torch.expm1(init_widths.clamp(min=0.5))))
+            self.boundary_tau = boundary_tau
+            self.BN_adaptive = nn.Sequential(
+                nn.GroupNorm(1, 2, self.eps),
+                nn.Conv1d(2, self.feature_dim, 1),
+            )
+            self.mask_adaptive = nn.Sequential(
+                nn.PReLU(),
+                nn.Conv1d(self.feature_dim, 4 * num_sources, 1),
+            )
+        else:
+            self.BN = nn.ModuleList([])
+            for i in range(self.nband):
+                self.BN.append(nn.Sequential(nn.GroupNorm(1, self.band_width[i]*2, self.eps),
+                                             nn.Conv1d(self.band_width[i]*2, self.feature_dim, 1)
+                                            )
+                              )
+            self.mask = nn.ModuleList([])
+            for i in range(self.nband):
+                self.mask.append(nn.Sequential(
+                                               nn.PReLU(),
+                                               nn.Conv1d(self.feature_dim, self.band_width[i]*4*num_sources, 1, groups=num_sources)
+                                              )
+                                )
+
+        self.separator = Recurrent(self.feature_dim, in_channels, self.nband, upsampling_depth, att_n_head, att_hid_chan, att_kernel_size, att_stride, num_blocks)
+
+    def _compute_soft_assignment(self):
+        widths = F.softplus(self.boundary_logits)
+        widths_norm = self.enc_dim * widths / widths.sum()
+        boundaries = torch.cat([torch.zeros(1, device=widths.device), torch.cumsum(widths_norm, 0)])
+        f_idx = torch.arange(self.enc_dim, dtype=torch.float32, device=widths.device)
+        A = (torch.sigmoid((f_idx[:, None] - boundaries[:-1][None, :]) / self.boundary_tau)
+             - torch.sigmoid((f_idx[:, None] - boundaries[1:][None, :]) / self.boundary_tau))
+        return A
+
+    def get_learned_boundaries(self):
+        with torch.no_grad():
+            widths = F.softplus(self.boundary_logits)
+            widths_norm = self.enc_dim * widths / widths.sum()
+            boundaries = torch.cat([torch.zeros(1, device=widths.device), torch.cumsum(widths_norm, 0)])
+        return {"widths": widths_norm.cpu().tolist(), "boundaries": boundaries.cpu().tolist(), "tau": self.boundary_tau}
 
     def pad_input(self, input, window, stride):
         """
@@ -600,45 +632,78 @@ class TIGER(BaseModel):
 
         # print(spec.shape)
 
-        # concat real and imag, split to subbands
-        spec_RI = torch.stack([spec.real, spec.imag], 1)  # B*nch, 2, F, T
-        subband_spec_RI = []
-        subband_spec = []
-        band_idx = 0
-        for i in range(len(self.band_width)):
-            subband_spec_RI.append(spec_RI[:,:,band_idx:band_idx+self.band_width[i]].contiguous())
-            subband_spec.append(spec[:,band_idx:band_idx+self.band_width[i]])  # B*nch, BW, T
-            band_idx += self.band_width[i]
+        if self.adaptive_boundaries:
+            # Soft band split via learned assignment matrix
+            spec_RI = torch.stack([spec.real, spec.imag], 1)  # B*nch, 2, F, T
+            A = self._compute_soft_assignment()  # (F, K)
+            band_pooled = torch.einsum('bcft,fk->bckt', spec_RI, A)  # (B*nch, 2, K, T)
+            T_f = band_pooled.shape[-1]
+            subband_feature = self.BN_adaptive(band_pooled.reshape(batch_size * nch * self.nband, 2, T_f))
+            subband_feature = subband_feature.view(batch_size * nch, self.nband, self.feature_dim, T_f)
 
-        # normalization and bottleneck
-        subband_feature = []
-        for i in range(len(self.band_width)):
-            subband_feature.append(self.BN[i](subband_spec_RI[i].view(batch_size*nch, self.band_width[i]*2, -1)))
-        subband_feature = torch.stack(subband_feature, 1)  # B, nband, N, T
-        # import pdb; pdb.set_trace()
-        # separator
-        sep_output = self.separator(subband_feature.view(batch_size*nch, self.nband, self.feature_dim, -1))  # B, nband, N, T
-        sep_output = sep_output.view(batch_size*nch, self.nband, self.feature_dim, -1)
-        
-        sep_subband_spec = []
-        for i in range(self.nband):
-            this_output = self.mask[i](sep_output[:,i]).view(batch_size*nch, 2, 2, self.num_output, self.band_width[i], -1)
-            this_mask = this_output[:,0] * torch.sigmoid(this_output[:,1])  # B*nch, 2, K, BW, T
-            this_mask_real = this_mask[:,0]  # B*nch, K, BW, T
-            this_mask_imag = this_mask[:,1]  # B*nch, K, BW, T
-            # force mask sum to 1
-            this_mask_real_sum = this_mask_real.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
-            this_mask_imag_sum = this_mask_imag.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
-            this_mask_real = this_mask_real - (this_mask_real_sum - 1) / self.num_output
-            this_mask_imag = this_mask_imag - this_mask_imag_sum / self.num_output
-            est_spec_real = subband_spec[i].real.unsqueeze(1) * this_mask_real - subband_spec[i].imag.unsqueeze(1) * this_mask_imag  # B*nch, K, BW, T
-            est_spec_imag = subband_spec[i].real.unsqueeze(1) * this_mask_imag + subband_spec[i].imag.unsqueeze(1) * this_mask_real  # B*nch, K, BW, T
-            sep_subband_spec.append(torch.complex(est_spec_real, est_spec_imag))
-        sep_subband_spec = torch.cat(sep_subband_spec, 2)
-        
-        output = torch.istft(sep_subband_spec.view(batch_size*nch*self.num_output, self.enc_dim, -1), 
-                             n_fft=self.win, hop_length=self.stride,
-                             window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
+            # separator
+            sep_output = self.separator(subband_feature)  # B*nch, nband, N, T
+
+            # Soft band restoration
+            sep_flat = sep_output.reshape(batch_size * nch * self.nband, self.feature_dim, -1)
+            mask_out = self.mask_adaptive(sep_flat).view(batch_size * nch, self.nband, 2, 2, self.num_output, -1)
+            gate = mask_out[:, :, 0] * torch.sigmoid(mask_out[:, :, 1])  # B*nch, K, 2, num_src, T
+            mask_real = gate[:, :, 0]  # B*nch, K, num_src, T
+            mask_imag = gate[:, :, 1]  # B*nch, K, num_src, T
+            # Unpool to frequency domain
+            mask_real_f = torch.einsum('bkst,fk->bfst', mask_real, A)  # B*nch, F, num_src, T
+            mask_imag_f = torch.einsum('bkst,fk->bfst', mask_imag, A)
+            # Normalize: mask sum across sources -> 1 (real), 0 (imag)
+            mask_real_f = mask_real_f - (mask_real_f.sum(2, keepdim=True) - 1) / self.num_output
+            mask_imag_f = mask_imag_f - mask_imag_f.sum(2, keepdim=True) / self.num_output
+            # Complex masking
+            est_real = spec.real.unsqueeze(2) * mask_real_f - spec.imag.unsqueeze(2) * mask_imag_f
+            est_imag = spec.real.unsqueeze(2) * mask_imag_f + spec.imag.unsqueeze(2) * mask_real_f
+            sep_spec = torch.complex(est_real, est_imag).permute(0, 2, 1, 3)  # B*nch, num_src, F, T
+
+            output = torch.istft(sep_spec.reshape(batch_size * nch * self.num_output, self.enc_dim, -1),
+                                 n_fft=self.win, hop_length=self.stride,
+                                 window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
+        else:
+            # Original fixed band split
+            spec_RI = torch.stack([spec.real, spec.imag], 1)  # B*nch, 2, F, T
+            subband_spec_RI = []
+            subband_spec = []
+            band_idx = 0
+            for i in range(len(self.band_width)):
+                subband_spec_RI.append(spec_RI[:,:,band_idx:band_idx+self.band_width[i]].contiguous())
+                subband_spec.append(spec[:,band_idx:band_idx+self.band_width[i]])  # B*nch, BW, T
+                band_idx += self.band_width[i]
+
+            # normalization and bottleneck
+            subband_feature = []
+            for i in range(len(self.band_width)):
+                subband_feature.append(self.BN[i](subband_spec_RI[i].view(batch_size*nch, self.band_width[i]*2, -1)))
+            subband_feature = torch.stack(subband_feature, 1)  # B, nband, N, T
+
+            # separator
+            sep_output = self.separator(subband_feature.view(batch_size*nch, self.nband, self.feature_dim, -1))  # B, nband, N, T
+            sep_output = sep_output.view(batch_size*nch, self.nband, self.feature_dim, -1)
+
+            sep_subband_spec = []
+            for i in range(self.nband):
+                this_output = self.mask[i](sep_output[:,i]).view(batch_size*nch, 2, 2, self.num_output, self.band_width[i], -1)
+                this_mask = this_output[:,0] * torch.sigmoid(this_output[:,1])  # B*nch, 2, K, BW, T
+                this_mask_real = this_mask[:,0]  # B*nch, K, BW, T
+                this_mask_imag = this_mask[:,1]  # B*nch, K, BW, T
+                # force mask sum to 1
+                this_mask_real_sum = this_mask_real.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
+                this_mask_imag_sum = this_mask_imag.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
+                this_mask_real = this_mask_real - (this_mask_real_sum - 1) / self.num_output
+                this_mask_imag = this_mask_imag - this_mask_imag_sum / self.num_output
+                est_spec_real = subband_spec[i].real.unsqueeze(1) * this_mask_real - subband_spec[i].imag.unsqueeze(1) * this_mask_imag  # B*nch, K, BW, T
+                est_spec_imag = subband_spec[i].real.unsqueeze(1) * this_mask_imag + subband_spec[i].imag.unsqueeze(1) * this_mask_real  # B*nch, K, BW, T
+                sep_subband_spec.append(torch.complex(est_spec_real, est_spec_imag))
+            sep_subband_spec = torch.cat(sep_subband_spec, 2)
+
+            output = torch.istft(sep_subband_spec.view(batch_size*nch*self.num_output, self.enc_dim, -1),
+                                 n_fft=self.win, hop_length=self.stride,
+                                 window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
         output = output.view(batch_size*nch, self.num_output, -1)
         # if was_one_d:
         #     return output.squeeze(0)

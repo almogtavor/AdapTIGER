@@ -170,6 +170,16 @@ class AudioLightningModule(pl.LightningModule):
             {"val_pit_sisnr": -val_loss, "epoch": self.current_epoch}
         )
 
+        # Log learned band boundaries if adaptive
+        if getattr(self.audio_model, 'adaptive_boundaries', False):
+            info = self.audio_model.get_learned_boundaries()
+            self.logger.experiment.log({
+                "boundary_widths": info["widths"],
+                "boundary_positions": info["boundaries"],
+                "boundary_tau": info["tau"],
+                "epoch": self.current_epoch,
+            })
+
         # test
         if (self.trainer.current_epoch) % 10 == 0:
             avg_loss = torch.stack(self.test_step_outputs).mean()
