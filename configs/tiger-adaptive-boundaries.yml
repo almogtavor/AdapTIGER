@@ -1,4 +1,5 @@
-# Network config - TIGER with learnable band boundaries
+# TIGER with learnable band boundaries (tau=0.7, sharper soft windows)
+# Keeps 67 specialized band branches + interpolation to canonical widths
 audionet:
   audionet_name: TIGER
   audionet_config:
@@ -10,7 +11,7 @@ audionet:
     stride: 160
     num_sources: 2
     adaptive_boundaries: true
-    boundary_tau: 1.0
+    boundary_tau: 0.7
 
 # Loss config
 loss:
@@ -27,10 +28,10 @@ loss:
       pit_from: pw_mtx
       threshold_byloss: false
 
-# Training config - 8 GPUs
+# Training config
 training:
   system: AudioLightningModule
-  gpus: [0, 1]
+  gpus: [0, 1, 2, 3, 4, 5, 6]
   parallel: ddp
   epochs: 100
   early_stop:
@@ -53,7 +54,7 @@ scheduler:
     patience: 10
     factor: 0.5
 
-# Data config - EchoSet from HuggingFace
+# Data config
 datamodule:
   data_name: EchoSetDataModule
   data_config:
@@ -62,7 +63,7 @@ datamodule:
     test_dir: DataPreProcess/EchoSet/test
     n_src: 2
     sample_rate: 16000
-    segment: 3.0
+    segment: 2.5
     normalize_audio: false
     batch_size: 1
     num_workers: 8
@@ -70,4 +71,4 @@ datamodule:
     persistent_workers: false
 
 exp:
-  exp_name: TIGER-AdaptiveBoundaries
+  exp_name: TIGER-Adaptive-Tau07

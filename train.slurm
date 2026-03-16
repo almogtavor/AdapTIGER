@@ -1,14 +1,15 @@
 #!/bin/bash
 #SBATCH --job-name=tiger-train
+# Override job name with: sbatch --job-name=<name> train.slurm
 #SBATCH --partition=killable
 #SBATCH --time=24:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --mem=32G
-#SBATCH --gres=gpu:8
+#SBATCH --gres=gpu:6
 #SBATCH --output=logs/train.%j.log
 #SBATCH --error=logs/train.%j.log
-#SBATCH --nodelist=n-501,n-502,n-503,n-601,n-602
+#SBATCH --nodelist=n-301,n-302,n-304,n-305,n-306,n-307,n-350,n-501,n-502,n-503,n-601,n-602
 #SBATCH --export=ALL
 
 set -euo pipefail
@@ -28,7 +29,7 @@ mkdir -p logs
 
 # ── Environment setup ──
 # Use local /tmp for temp files to avoid NFS cleanup errors
-export TMPDIR="$PWD/tmp/${SLURM_JOB_ID:-$$}"
+export TMPDIR="/tmp/tiger-train-${SLURM_JOB_ID:-$$}"
 mkdir -p "$TMPDIR"
 export TMP="$TMPDIR"
 export TEMP="$TMPDIR"
@@ -72,7 +73,7 @@ export WANDB_MODE="${WANDB_MODE:-online}"
 # Try venv3_12 first, then venv. If neither works, build ./venv for this node.
 PY=""
 for CANDIDATE in "$PWD/venv3_12/bin/python" "$PWD/venv/bin/python"; do
-    if [[ -x "$CANDIDATE" ]] && "$CANDIDATE" -c "import torch" 2>/dev/null; then
+    if [[ -x "$CANDIDATE" ]] && "$CANDIDATE" -c "import torch; assert torch.cuda.is_available()" 2>/dev/null; then
         PY="$CANDIDATE"
         break
     fi
@@ -87,27 +88,26 @@ if [[ -z "$PY" ]]; then
     # Install requirements excluding pip-system-certs (it corrupts pip's CA
     # bundle mid-install, causing TLS errors on fresh venvs)
     "$PWD/venv/bin/python" -m pip install --no-cache-dir --prefer-binary \
+        --extra-index-url https://download.pytorch.org/whl/cu124 \
         $(grep -v '^pip-system-certs' "$PWD/requirements.txt" | tr '\n' ' ')
     PY="$PWD/venv/bin/python"
 fi
-echo "Python: $PY ($($PY -V 2>&1))"
-
 # ── 8-GPU DDP setup ──
 # Disable P2P in case GPUs span different PCIe bridges (safe on all GPU types)
 export NCCL_P2P_DISABLE=1
 export NCCL_SHM_DISABLE=0
-echo "SLURM-allocated CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-not set}"
+export NCCL_NVML_DISABLE=1
 
 # ── Config file ──
 CONFIG_FILE="${CONFIG_FILE:-configs/tiger-echoset-8gpu.yml}"
 
-echo "=== TIGER Training (8-GPU DDP) ==="
+echo "=== TIGER Training (DDP) ==="
 echo "Python: $PY ($($PY -V 2>&1))"
 echo "Config: $CONFIG_FILE"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-not set}"
 echo "NCCL_P2P_DISABLE=$NCCL_P2P_DISABLE"
 echo "TMPDIR: $TMPDIR (local, avoids NFS errors)"
-echo "======================================"
+echo "=============================="
 
 # ── Download dataset if needed ──
 if [[ ! -f "DataPreProcess/EchoSet/train/mix.json" ]]; then
@@ -130,3 +130,4 @@ $PY audio_train.py --conf_dir "$CONFIG_FILE"
 
 echo "=== Training finished at $(date) ==="
 echo "SUCCESS: Training complete!"
+    

@@ -293,13 +293,20 @@ def main(config):
             # offline=True
     )
 
+    # Use DDP only when multiple GPUs are visible; single-GPU avoids NCCL init issues
+    n_visible_gpus = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    if n_visible_gpus > 1:
+        strategy = DDPStrategy(find_unused_parameters=True)
+    else:
+        strategy = "auto"
+
     trainer = pl.Trainer(
         max_epochs=config["training"]["epochs"],
         callbacks=callbacks,
         default_root_dir=exp_dir,
         devices=gpus,
         accelerator=distributed_backend,
-        strategy=DDPStrategy(find_unused_parameters=True),
+        strategy=strategy,
         limit_train_batches=1.0,  # Useful for fast experiment
         gradient_clip_val=5.0,
         logger=comet_logger,

@@ -103,6 +103,11 @@ class AudioLightningModule(pl.LightningModule):
         est_sources = self(mixtures)
         loss = self.loss_func["train"](est_sources, targets)
 
+        # Offset regularization for router-based adaptive boundaries
+        offset_reg = getattr(self.audio_model, '_offset_reg', None)
+        if offset_reg is not None and offset_reg > 0:
+            loss = loss + 0.01 * offset_reg
+
         self.log(
             "train_loss",
             loss,
@@ -172,13 +177,8 @@ class AudioLightningModule(pl.LightningModule):
 
         # Log learned band boundaries if adaptive
         if getattr(self.audio_model, 'adaptive_boundaries', False):
-            info = self.audio_model.get_learned_boundaries()
-            self.logger.experiment.log({
-                "boundary_widths": info["widths"],
-                "boundary_positions": info["boundaries"],
-                "boundary_tau": info["tau"],
-                "epoch": self.current_epoch,
-            })
+            from .boundary_logging import log_boundary_charts
+            log_boundary_charts(self.logger, self.audio_model, self.current_epoch)
 
         # test
         if (self.trainer.current_epoch) % 10 == 0:
