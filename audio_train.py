@@ -91,8 +91,9 @@ class SimpleProgressCallback(Callback):
     def on_train_epoch_end(self, trainer, pl_module):
         if not trainer.is_global_zero:
             return
-        ep_time = _fmt_time(time.time() - self._epoch_start)
-        total_time = _fmt_time(time.time() - self._train_start)
+        now = time.time()
+        ep_time = _fmt_time(now - self._epoch_start) if self._epoch_start else "?"
+        total_time = _fmt_time(now - self._train_start) if self._train_start else "?"
         epoch = trainer.current_epoch
         metrics = {k: v.item() if hasattr(v, "item") else v
                    for k, v in trainer.callback_metrics.items()
@@ -140,8 +141,9 @@ class TimeLimitCallback(Callback):
             return
         # Auto-resubmit (rank 0 only)
         try:
+            job_name = os.environ.get("TIGER_JOB_NAME", "tiger-train")
             result = subprocess.run(
-                ["sbatch", self.resubmit_script],
+                ["sbatch", f"--job-name={job_name}", self.resubmit_script],
                 capture_output=True, text=True, cwd=os.getcwd()
             )
             if result.returncode == 0:
@@ -163,6 +165,11 @@ parser.add_argument(
 )
 
 def main(config):
+    seed = config["training"].get("seed")
+    if seed is not None:
+        pl.seed_everything(seed, workers=True)
+        print_only(f"Seed set to {seed}")
+
     print_only(
         "Instantiating datamodule <{}>".format(config["datamodule"]["data_name"])
     )
@@ -177,13 +184,32 @@ def main(config):
     print_only(
         "Instantiating AudioNet <{}>".format(config["audionet"]["audionet_name"])
     )
+    audionet_kwargs = {k: v for k, v in config["audionet"]["audionet_config"].items()
+                       if k != "boundary_lr_factor"}
     model = getattr(look2hear.models, config["audionet"]["audionet_name"])(
         sample_rate=config["datamodule"]["data_config"]["sample_rate"],
-        **config["audionet"]["audionet_config"],
+        **audionet_kwargs,
     )
     # import pdb; pdb.set_trace()
     print_only("Instantiating Optimizer <{}>".format(config["optimizer"]["optim_name"]))
-    optimizer = make_optimizer(model.parameters(), **config["optimizer"])
+    # Separate param group for boundary_logits only when boundary_lr_factor is explicitly set
+    boundary_lr_factor = config["audionet"]["audionet_config"].get("boundary_lr_factor", None)
+    if (boundary_lr_factor is not None
+            and config["audionet"]["audionet_config"].get("adaptive_boundaries", False)
+            and hasattr(model, 'boundary_logits')
+            and isinstance(model.boundary_logits, torch.nn.Parameter)):
+        main_params = [p for n, p in model.named_parameters() if n != 'boundary_logits']
+        boundary_params = [model.boundary_logits]
+        base_lr = config["optimizer"]["lr"]
+        opt_kwargs = {k: v for k, v in config["optimizer"].items() if k not in ("optim_name", "lr")}
+        optimizer = getattr(torch.optim, "Adam")(
+            [{"params": main_params, "lr": base_lr},
+             {"params": boundary_params, "lr": base_lr * boundary_lr_factor}],
+            **opt_kwargs,
+        )
+        print_only(f"  -> Separate boundary_logits group: lr={base_lr * boundary_lr_factor}")
+    else:
+        optimizer = make_optimizer(model.parameters(), **config["optimizer"])
 
     # Define scheduler
     scheduler = None
@@ -312,10 +338,7 @@ def main(config):
         logger=comet_logger,
         sync_batchnorm=True,
         enable_progress_bar=False,
-        # precision="bf16-mixed",
-        # num_sanity_val_steps=0,
-        # sync_batchnorm=True,
-        # fast_dev_run=True,
+        check_val_every_n_epoch=config["training"].get("check_val_every_n_epoch", 1),
     )
     # Resume from last checkpoint if available
     ckpt_path = None

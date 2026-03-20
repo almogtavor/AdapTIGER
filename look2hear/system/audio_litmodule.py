@@ -62,6 +62,7 @@ class AudioLightningModule(pl.LightningModule):
         # self.print(self.audio_model)
         self.validation_step_outputs = []
         self.test_step_outputs = []
+        self._manual_plateau_scheduler = None
         
 
     def forward(self, wav, mouth=None):
@@ -71,6 +72,20 @@ class AudioLightningModule(pl.LightningModule):
             :class:`torch.Tensor`
         """
         return self.audio_model(wav)
+
+    def on_train_epoch_start(self):
+        # Router warmup: linearly increase offset influence over N epochs
+        warmup = getattr(self.audio_model, 'router_warmup_epochs', 0)
+        if warmup > 0:
+            factor = min(1.0, self.current_epoch / warmup)
+            self.audio_model._warmup_factor = factor
+
+        # Boundary warmup: freeze boundary_logits for first N epochs
+        bw = getattr(self.audio_model, 'boundary_warmup_epochs', 0)
+        if bw > 0 and hasattr(self.audio_model, 'boundary_logits'):
+            bl = self.audio_model.boundary_logits
+            if isinstance(bl, torch.nn.Parameter):
+                bl.requires_grad_(self.current_epoch >= bw)
 
     def training_step(self, batch, batch_nb):
         mixtures, targets, _ = batch
@@ -187,6 +202,11 @@ class AudioLightningModule(pl.LightningModule):
             self.logger.experiment.log(
                 {"test_pit_sisnr": -test_loss, "epoch": self.current_epoch}
             )
+        # Manually step ReduceLROnPlateau when Lightning doesn't manage it
+        # (needed when check_val_every_n_epoch > 1)
+        if self._manual_plateau_scheduler is not None:
+            self._manual_plateau_scheduler.step(val_loss)
+
         self.validation_step_outputs.clear()  # free memory
         self.test_step_outputs.clear()  # free memory
 
@@ -198,9 +218,19 @@ class AudioLightningModule(pl.LightningModule):
         if not isinstance(self.scheduler, (list, tuple)):
             self.scheduler = [self.scheduler]  # support multiple schedulers
 
+        # When validation is skipped some epochs (check_val_every_n_epoch > 1),
+        # ReduceLROnPlateau crashes because Lightning checks for val_loss before
+        # calling lr_scheduler_step. Handle it manually instead.
+        check_val_n = self.config.get("training", {}).get("check_val_every_n_epoch", 1)
+        self._manual_plateau_scheduler = None
+
         epoch_schedulers = []
         for sched in self.scheduler:
             if not isinstance(sched, dict):
+                if isinstance(sched, ReduceLROnPlateau) and check_val_n > 1:
+                    # Don't give to Lightning — we'll step it manually
+                    self._manual_plateau_scheduler = sched
+                    continue
                 if isinstance(sched, ReduceLROnPlateau):
                     sched = {"scheduler": sched, "monitor": self.default_monitor}
                 epoch_schedulers.append(sched)
@@ -215,13 +245,9 @@ class AudioLightningModule(pl.LightningModule):
                     "step",
                 ], "Scheduler interval should be either step or epoch"
                 epoch_schedulers.append(sched)
+        if not epoch_schedulers:
+            return self.optimizer
         return [self.optimizer], epoch_schedulers
-
-    # def lr_scheduler_step(self, scheduler, optimizer_idx, metric):
-    #     if metric is None:
-    #         scheduler.step()
-    #     else:
-    #         scheduler.step(metric)
     
     def train_dataloader(self):
         """Training dataloader"""

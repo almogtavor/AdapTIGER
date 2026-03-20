@@ -506,6 +506,26 @@ class Recurrent(nn.Module):
         x = frame_fea + residual_2 # B, N, nband, T
         return x
         
+class BandMix(nn.Module):
+    """Learnable cross-band feature mixing via additive residual.
+    Each band can borrow from its neighbors: out[k] = x[k] + sum(w * neighbors).
+    Initialized to exact identity (all weights = 0) with healthy gradients."""
+    def __init__(self, nband, radius=1):
+        super().__init__()
+        self.nband = nband
+        self.radius = radius
+        self.width = 2 * radius + 1
+        self.mix_weight = nn.Parameter(torch.zeros(nband, self.width))
+
+    def forward(self, x):
+        # x: (B, nband, N, T)
+        x_pad = F.pad(x, (0, 0, 0, 0, self.radius, self.radius))  # pad band dim
+        residual = torch.zeros_like(x)
+        for i in range(self.width):
+            residual = residual + self.mix_weight[:, i].view(1, -1, 1, 1) * x_pad[:, i:i+self.nband]
+        return x + residual
+
+
 class TIGER(BaseModel):
     def __init__(
         self,
@@ -525,6 +545,10 @@ class TIGER(BaseModel):
         boundary_tau=0.7,
         boundary_router=False,
         router_alpha=0.1,
+        router_warmup_epochs=0,
+        boundary_warmup_epochs=0,
+        band_mix=False,
+        band_mix_radius=1,
     ):
         super(TIGER, self).__init__(sample_rate=sample_rate)
         
@@ -562,8 +586,11 @@ class TIGER(BaseModel):
             else:
                 self.register_buffer('boundary_logits', init_logits)
             self.boundary_tau = boundary_tau
+            self.boundary_warmup_epochs = boundary_warmup_epochs
             if boundary_router:
                 self.router_alpha = router_alpha
+                self.router_warmup_epochs = router_warmup_epochs
+                self._warmup_factor = 0.0 if router_warmup_epochs > 0 else 1.0
                 self.router = nn.Linear(self.enc_dim, self.nband)
                 nn.init.zeros_(self.router.weight)
                 nn.init.zeros_(self.router.bias)
@@ -584,6 +611,11 @@ class TIGER(BaseModel):
                             )
 
         self.separator = Recurrent(self.feature_dim, in_channels, self.nband, upsampling_depth, att_n_head, att_hid_chan, att_kernel_size, att_stride, num_blocks)
+
+        # Cross-band feature mixing (applied after BN stack, before separator)
+        self.band_mix_enabled = band_mix
+        if band_mix:
+            self.band_mixer = BandMix(self.nband, radius=band_mix_radius)
 
     def _compute_boundaries(self, offsets=None):
         """Compute band boundaries from learned width logits.
@@ -650,7 +682,7 @@ class TIGER(BaseModel):
             (B, 2, N_total, T) — interpolated spectrum at sample positions
         """
         per_input = positions.dim() == 2
-        pos_floor = positions.long()
+        pos_floor = positions.long().clamp(0, self.enc_dim - 1)
         pos_ceil = (pos_floor + 1).clamp(max=self.enc_dim - 1)
         frac = positions - pos_floor.float()
 
@@ -666,10 +698,11 @@ class TIGER(BaseModel):
             return spec_RI[:, :, pos_floor] * (1 - fr) + spec_RI[:, :, pos_ceil] * fr
 
     def _resample_restore(self, est_real, est_imag, positions):
-        """Restore estimated spectra from canonical space to full frequency domain.
+        """Restore spectra to full frequency domain via fractional scatter.
 
-        Uses scatter-add (adjoint of extraction interpolation) with weight
-        normalization to handle fractional boundary positions.
+        This is the proper adjoint (transpose) of the linear interpolation
+        extraction. Each estimated value is distributed to its two nearest
+        frequency bins proportionally to the interpolation weights.
 
         Args:
             est_real, est_imag: (B, num_src, N_total, T)
@@ -680,7 +713,7 @@ class TIGER(BaseModel):
         per_input = positions.dim() == 2
         B, S, N, T = est_real.shape
 
-        pos_floor = positions.long()
+        pos_floor = positions.long().clamp(0, self.enc_dim - 1)
         pos_ceil = (pos_floor + 1).clamp(max=self.enc_dim - 1)
         frac = positions - pos_floor.float()
 
@@ -690,30 +723,36 @@ class TIGER(BaseModel):
         if per_input:
             pf = pos_floor[:, None, :, None].expand_as(est_real)
             pc = pos_ceil[:, None, :, None].expand_as(est_real)
-            fr = frac[:, None, :, None]
+            wf = (1 - frac)[:, None, :, None].expand_as(est_real)
+            wc = frac[:, None, :, None].expand_as(est_real)
         else:
             pf = pos_floor[None, None, :, None].expand_as(est_real)
             pc = pos_ceil[None, None, :, None].expand_as(est_real)
-            fr = frac[None, None, :, None]
+            wf = (1 - frac)[None, None, :, None].expand_as(est_real)
+            wc = frac[None, None, :, None].expand_as(est_real)
 
-        full_real.scatter_add_(2, pf, est_real * (1 - fr))
-        full_real.scatter_add_(2, pc, est_real * fr)
-        full_imag.scatter_add_(2, pf, est_imag * (1 - fr))
-        full_imag.scatter_add_(2, pc, est_imag * fr)
+        # Fractional scatter: distribute each estimate to floor and ceil bins
+        full_real.scatter_add_(2, pf, est_real * wf)
+        full_real.scatter_add_(2, pc, est_real * wc)
+        full_imag.scatter_add_(2, pf, est_imag * wf)
+        full_imag.scatter_add_(2, pc, est_imag * wc)
 
-        # Weight normalization: ensures each freq bin is properly averaged
+        # Normalize by total interpolation weight landing on each bin
         weight = est_real.new_zeros(B, 1, self.enc_dim, 1)
         ones = est_real.new_ones(B, 1, N, 1)
         if per_input:
-            wf = pos_floor[:, None, :, None].expand(B, 1, N, 1)
-            wc = pos_ceil[:, None, :, None].expand(B, 1, N, 1)
-            wfr = frac[:, None, :, None]
+            pf_w = pos_floor[:, None, :, None].expand(B, 1, N, 1)
+            pc_w = pos_ceil[:, None, :, None].expand(B, 1, N, 1)
+            wf_w = (1 - frac)[:, None, :, None].expand(B, 1, N, 1)
+            wc_w = frac[:, None, :, None].expand(B, 1, N, 1)
         else:
-            wf = pos_floor[None, None, :, None].expand(B, 1, N, 1)
-            wc = pos_ceil[None, None, :, None].expand(B, 1, N, 1)
-            wfr = frac[None, None, :, None]
-        weight.scatter_add_(2, wf, ones * (1 - wfr))
-        weight.scatter_add_(2, wc, ones * wfr)
+            pf_w = pos_floor[None, None, :, None].expand(B, 1, N, 1)
+            pc_w = pos_ceil[None, None, :, None].expand(B, 1, N, 1)
+            wf_w = (1 - frac)[None, None, :, None].expand(B, 1, N, 1)
+            wc_w = frac[None, None, :, None].expand(B, 1, N, 1)
+
+        weight.scatter_add_(2, pf_w, ones * wf_w)
+        weight.scatter_add_(2, pc_w, ones * wc_w)
         weight = weight.clamp(min=1e-8)
 
         return full_real / weight, full_imag / weight
@@ -768,6 +807,7 @@ class TIGER(BaseModel):
             if self.boundary_router:
                 mag = spec.abs().mean(dim=-1)  # B*nch, F
                 offsets = self.router(mag)      # B*nch, K
+                offsets = offsets * self._warmup_factor
                 self._offset_reg = (offsets ** 2).mean()
             else:
                 self._offset_reg = torch.tensor(0.0, device=input.device)
@@ -791,6 +831,10 @@ class TIGER(BaseModel):
                 subband_feature.append(self.BN[i](band_ri.reshape(batch_size*nch, bw*2, -1)))
                 idx += bw
             subband_feature = torch.stack(subband_feature, 1)  # B*nch, nband, N, T
+
+            # Cross-band feature mixing (stabilizes adaptive boundary learning)
+            if self.band_mix_enabled:
+                subband_feature = self.band_mixer(subband_feature)
 
             # separator
             sep_output = self.separator(subband_feature)
@@ -841,6 +885,10 @@ class TIGER(BaseModel):
             for i in range(len(self.band_width)):
                 subband_feature.append(self.BN[i](subband_spec_RI[i].view(batch_size*nch, self.band_width[i]*2, -1)))
             subband_feature = torch.stack(subband_feature, 1)  # B, nband, N, T
+
+            # Cross-band feature mixing (Method 3: BandMix)
+            if self.band_mix_enabled:
+                subband_feature = self.band_mixer(subband_feature)
 
             # separator
             sep_output = self.separator(subband_feature.view(batch_size*nch, self.nband, self.feature_dim, -1))  # B, nband, N, T
