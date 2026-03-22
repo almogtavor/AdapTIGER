@@ -549,6 +549,14 @@ class TIGER(BaseModel):
         boundary_warmup_epochs=0,
         band_mix=False,
         band_mix_radius=1,
+        share_band_widths=None,
+        share_components=None,
+        merge_regularizer_widths=None,
+        merge_regularizer_components=None,
+        merge_regularizer_weight=0.0,
+        use_sfc=False,
+        sfc_d_inner=64,
+        sfc_n_heads=4,
     ):
         super(TIGER, self).__init__(sample_rate=sample_rate)
         
@@ -595,20 +603,37 @@ class TIGER(BaseModel):
                 nn.init.zeros_(self.router.weight)
                 nn.init.zeros_(self.router.bias)
 
-        # Always use 67 specialized per-band branches (canonical widths = original fixed widths)
-        self.BN = nn.ModuleList([])
-        for i in range(self.nband):
-            self.BN.append(nn.Sequential(nn.GroupNorm(1, self.band_width[i]*2, self.eps),
-                                         nn.Conv1d(self.band_width[i]*2, self.feature_dim, 1)
-                                        )
-                          )
-        self.mask = nn.ModuleList([])
-        for i in range(self.nband):
-            self.mask.append(nn.Sequential(
-                                           nn.PReLU(),
-                                           nn.Conv1d(self.feature_dim, self.band_width[i]*4*num_sources, 1, groups=num_sources)
-                                          )
-                            )
+        # Per-band encoder/decoder branches (skipped when SFC replaces them)
+        if not use_sfc:
+            self.BN = nn.ModuleList([])
+            for i in range(self.nband):
+                self.BN.append(nn.Sequential(nn.GroupNorm(1, self.band_width[i]*2, self.eps),
+                                             nn.Conv1d(self.band_width[i]*2, self.feature_dim, 1)
+                                            )
+                              )
+            self.mask = nn.ModuleList([])
+            for i in range(self.nband):
+                self.mask.append(nn.Sequential(
+                                               nn.PReLU(),
+                                               nn.Conv1d(self.feature_dim, self.band_width[i]*4*num_sources, 1, groups=num_sources)
+                                              )
+                                )
+
+        # Optional hard parameter sharing across heads with identical band width.
+        # This ties module objects (no added compute at inference or training).
+        if share_band_widths:
+            components = tuple(share_components or ("BN", "mask"))
+            self._apply_hard_head_sharing(share_band_widths, components)
+
+        self.merge_regularizer_widths = tuple(int(w) for w in (merge_regularizer_widths or []))
+        self.merge_regularizer_components = tuple(merge_regularizer_components or ("BN", "mask"))
+        self.merge_regularizer_weight = float(merge_regularizer_weight)
+
+        self.use_sfc = use_sfc
+        if use_sfc:
+            from .sfc import SFCEncoder, SFCDecoder
+            self.sfc_encoder = SFCEncoder(self.enc_dim, self.nband, self.feature_dim, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
+            self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
 
         self.separator = Recurrent(self.feature_dim, in_channels, self.nband, upsampling_depth, att_n_head, att_hid_chan, att_kernel_size, att_stride, num_blocks)
 
@@ -616,6 +641,51 @@ class TIGER(BaseModel):
         self.band_mix_enabled = band_mix
         if band_mix:
             self.band_mixer = BandMix(self.nband, radius=band_mix_radius)
+
+    def _apply_hard_head_sharing(self, share_band_widths, components):
+        widths = {int(w) for w in share_band_widths}
+        for comp in components:
+            if comp not in ("BN", "mask"):
+                raise ValueError(f"Unsupported sharing component: {comp}")
+            modules = getattr(self, comp)
+            for width in widths:
+                idxs = [i for i, bw in enumerate(self.band_width) if int(bw) == width]
+                if len(idxs) <= 1:
+                    continue
+                shared_module = modules[idxs[0]]
+                for idx in idxs[1:]:
+                    modules[idx] = shared_module
+
+    def get_merge_regularizer(self):
+        if self.merge_regularizer_weight <= 0 or not self.merge_regularizer_widths:
+            return None
+
+        penalties = []
+        widths = set(self.merge_regularizer_widths)
+        for comp in self.merge_regularizer_components:
+            if comp not in ("BN", "mask"):
+                raise ValueError(f"Unsupported merge regularizer component: {comp}")
+            modules = getattr(self, comp)
+            for width in widths:
+                idxs = [i for i, bw in enumerate(self.band_width) if int(bw) == int(width)]
+                if len(idxs) <= 1:
+                    continue
+
+                vectors = []
+                for idx in idxs:
+                    params = [p.reshape(-1) for p in modules[idx].parameters() if p.requires_grad]
+                    if params:
+                        vectors.append(torch.cat(params, dim=0))
+                if len(vectors) <= 1:
+                    continue
+
+                stacked = torch.stack(vectors, dim=0)
+                center = stacked.mean(dim=0, keepdim=True)
+                penalties.append(((stacked - center) ** 2).mean())
+
+        if not penalties:
+            return None
+        return torch.stack(penalties).mean()
 
     def _compute_boundaries(self, offsets=None):
         """Compute band boundaries from learned width logits.
@@ -801,7 +871,16 @@ class TIGER(BaseModel):
 
         spec_RI = torch.stack([spec.real, spec.imag], 1)  # B*nch, 2, F, T
 
-        if self.use_interp_bands:
+        if self.use_sfc:
+            subband_feature = self.sfc_encoder(spec_RI)
+            sep_output = self.separator(subband_feature).view(batch_size*nch, self.nband, self.feature_dim, -1)
+            mr, mi = self.sfc_decoder(sep_output)
+            est_spec = torch.complex(spec.real.unsqueeze(1)*mr - spec.imag.unsqueeze(1)*mi,
+                                     spec.real.unsqueeze(1)*mi + spec.imag.unsqueeze(1)*mr)
+            output = torch.istft(est_spec.view(batch_size*nch*self.num_output, self.enc_dim, -1),
+                                 n_fft=self.win, hop_length=self.stride,
+                                 window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
+        elif self.use_interp_bands:
             # Learned/routed boundaries with interpolation-based band extraction
             offsets = None
             if self.boundary_router:

@@ -1,0 +1,14 @@
+CURRENT TIGER:
+spectrum (F=321) → hard slice into 67 bands → 67 separate Conv1d → band features (K=67, N=128) → [MSA → F³A] × B
+
+SFC-TIGER:
+spectrum (F=321) → shared projection → freq features (F=321, d) → cross-attention (67 queries × 321 keys) → band features (K=67, N=128) → [MSA → F³A] × B
+
+
+
+FULL:
+CURRENT TIGER:
+spectrum (F=321) → hard slice into 67 bands → 67 separate Conv1d → band features (K=67, N=128) → [MSA → F³A] × B → 67 separate Conv1d → 67 band masks → hard concat → full mask (F=321)
+
+SFC-TIGER:
+spectrum (F=321) → shared projection → freq features (F=321, d) → cross-attention (67 queries × 321 keys) → band features (K=67, N=128) → [MSA → F³A] × B → cross-attention (321 queries × 67 keys) → full-resolution mask (F=321)

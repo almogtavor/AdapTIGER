@@ -29,28 +29,28 @@ ORANGE_BOUNDARY_CSV = os.path.join(
 EXPERIMENTS = [
     {
         "label": "Regular TIGER (3.0s)",
-        "color": "#2ca02c",
+        "color": "#8c564b",
         "marker": "o",
         "jobs": [156483, 157735, 192394],
     },
     {
         "label": "Regular TIGER (2.5s)",
-        "color": "#8c564b",
+        "color": "#2ca02c",
         "marker": "o",
         "jobs": [180700, 181055, 183631, 186142],
     },
-    {
-        "label": "Adaptive-BandMix",
-        "color": "#d62728",
-        "marker": "D",
-        "jobs": [187062, 189887, 189921, 192395],
-    },
-    {
-        "label": "BandMix",
-        "color": "#1f77b4",
-        "marker": "s",
-        "jobs": [181058, 181380, 181847, 181896, 181945, 183668, 183757, 183811, 183880, 183943, 184009, 186465],
-    },
+    # {
+    #     "label": "Adaptive-BandMix",
+    #     "color": "#d62728",
+    #     "marker": "D",
+    #     "jobs": [187062, 189887, 189921, 192395],
+    # },
+    # {
+    #     "label": "BandMix",
+    #     "color": "#1f77b4",
+    #     "marker": "s",
+    #     "jobs": [181058, 181380, 181847, 181896, 181945, 183668, 183757, 183811, 183880, 183943, 184009, 186465],
+    # },
     {
         "label": "Adaptive Boundaries",
         "color": "#ff7f0e",
@@ -62,6 +62,12 @@ EXPERIMENTS = [
         "color": "#006400",
         "marker": "v",
         "jobs": [189943, 192358],
+    },
+    {
+        "label": "AdapTIGER (3.0s, seed=1337)",
+        "color": "#15B4E6",
+        "marker": "P",
+        "jobs": [196767],
     },
 ]
 

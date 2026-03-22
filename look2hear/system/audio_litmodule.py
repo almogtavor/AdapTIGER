@@ -118,6 +118,23 @@ class AudioLightningModule(pl.LightningModule):
         est_sources = self(mixtures)
         loss = self.loss_func["train"](est_sources, targets)
 
+        # Optional soft merge regularizer: encourages similar BN/mask heads
+        # across selected repeated-width groups without hard-tying modules.
+        merge_reg_fn = getattr(self.audio_model, "get_merge_regularizer", None)
+        merge_reg_weight = float(getattr(self.audio_model, "merge_regularizer_weight", 0.0))
+        if callable(merge_reg_fn) and merge_reg_weight > 0:
+            merge_reg = merge_reg_fn()
+            if merge_reg is not None:
+                loss = loss + merge_reg_weight * merge_reg
+                self.log(
+                    "train_merge_reg",
+                    merge_reg,
+                    on_epoch=True,
+                    prog_bar=False,
+                    sync_dist=True,
+                    logger=True,
+                )
+
         # Offset regularization for router-based adaptive boundaries
         offset_reg = getattr(self.audio_model, '_offset_reg', None)
         if offset_reg is not None and offset_reg > 0:
@@ -279,5 +296,8 @@ class AudioLightningModule(pl.LightningModule):
             if v is None:
                 dic[k] = str(v)
             elif isinstance(v, (list, tuple)):
-                dic[k] = torch.tensor(v)
+                if len(v) > 0 and isinstance(v[0], str):
+                    dic[k] = str(v)
+                else:
+                    dic[k] = torch.tensor(v)
         return dic

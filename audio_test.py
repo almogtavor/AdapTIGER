@@ -46,6 +46,49 @@ def _file_size_mb(path):
         return None
 
 
+def _compute_macs(model, sample_rate=16000):
+    """Compute MACs (G/s) for 1 second of audio using ptflops."""
+    try:
+        from ptflops import get_model_complexity_info
+        with torch.no_grad():
+            macs, _ = get_model_complexity_info(
+                model.cpu(), (1, sample_rate),
+                as_strings=False, print_per_layer_stat=False, verbose=False,
+            )
+        return round(macs / 1e9, 2)  # G/s
+    except Exception as e:
+        print(f"  Warning: MACs computation failed: {e}")
+        return None
+
+
+def _measure_inference(model, sample_rate=16000, n_runs=20, device="cpu"):
+    """Measure inference time (ms) and GPU memory (MB) for 1s audio."""
+    x = torch.randn(1, 1, sample_rate).to(device)
+    model.to(device).eval()
+    # Warmup
+    with torch.no_grad():
+        for _ in range(3):
+            model(x)
+    if device == "cuda":
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+    # Timed runs
+    times = []
+    with torch.no_grad():
+        for _ in range(n_runs):
+            if device == "cuda":
+                torch.cuda.synchronize()
+            t0 = time.time()
+            model(x)
+            if device == "cuda":
+                torch.cuda.synchronize()
+            times.append((time.time() - t0) * 1000)  # ms
+    result = {"time_ms": round(np.median(times), 2)}
+    if device == "cuda":
+        result["mem_mb"] = round(torch.cuda.max_memory_allocated() / 1024**2, 2)
+    return result
+
+
 def _parse_training_log(exp_name):
     """Extract metadata from the training log matching *exp_name*."""
     meta = {}
@@ -145,13 +188,22 @@ def _metrics_to_dict(metrics):
 
 
 def _append_table_row(table_path, row_dict):
-    """Append a row to a CSV table, creating header if file is new."""
-    file_exists = os.path.isfile(table_path)
-    with open(table_path, "a", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(row_dict.keys()))
-        if not file_exists:
-            writer.writeheader()
-        writer.writerow(row_dict)
+    """Append or replace a row in a CSV table, keyed by (exp_name, slurm_job_id)."""
+    rows = []
+    fieldnames = list(row_dict.keys())
+    if os.path.isfile(table_path):
+        with open(table_path, "r", newline="") as f:
+            reader = csv.DictReader(f)
+            fieldnames = list(dict.fromkeys(list(reader.fieldnames or []) + fieldnames))
+            rows = [r for r in reader
+                    if not (r.get("exp_name") == row_dict["exp_name"]
+                            and r.get("slurm_job_id") == row_dict.get("slurm_job_id"))]
+    rows.append(row_dict)
+    with open(table_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        for r in rows:
+            writer.writerow(r)
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +289,22 @@ def main(config, use_wandb: bool = False):
         except Exception:
             pass
 
+    # ── Compute MACs and inference metrics ──
+    print("\n=== Computing efficiency metrics ===")
+    macs_gs = _compute_macs(model, conf["datamodule"]["data_config"]["sample_rate"])
+    if macs_gs is not None:
+        print(f"  MACs: {macs_gs} G/s")
+
+    infer_gpu = {}
+    if device == "cuda":
+        infer_gpu = _measure_inference(model, conf["datamodule"]["data_config"]["sample_rate"], device="cuda")
+        print(f"  Inference GPU: {infer_gpu['time_ms']} ms, {infer_gpu['mem_mb']} MB")
+
+    infer_cpu = _measure_inference(model, conf["datamodule"]["data_config"]["sample_rate"], device="cpu")
+    print(f"  Inference CPU: {infer_cpu['time_ms']} ms")
+
+    model.to(device)  # move back after benchmarking
+
     common_cols = {
         "exp_name": exp_name,
         "slurm_job_id": log_meta["slurm_job_id"],
@@ -246,6 +314,10 @@ def main(config, use_wandb: bool = False):
         "gpu_type": log_meta["gpu_type"],
         "peak_gpu_mem_gb": log_meta["peak_gpu_mem_gb"],
         "model_params": n_params,
+        "macs_gs": macs_gs or "",
+        "infer_gpu_ms": infer_gpu.get("time_ms", ""),
+        "infer_gpu_mem_mb": infer_gpu.get("mem_mb", ""),
+        "infer_cpu_ms": infer_cpu["time_ms"],
         "checkpoint_mb": round(ckpt_size_mb, 1) if ckpt_size_mb else "",
         "learning_rate": conf["optimizer"].get("lr", ""),
         "train_loss": conf["loss"]["train"].get("sdr_type", ""),
