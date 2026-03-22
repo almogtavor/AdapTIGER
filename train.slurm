@@ -6,10 +6,10 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --mem=32G
-#SBATCH --gres=gpu:6
+#SBATCH --gres=gpu:8
 #SBATCH --output=logs/train.%j.log
 #SBATCH --error=logs/train.%j.log
-#SBATCH --nodelist=n-301,n-302,n-304,n-305,n-306,n-307,n-350,n-501,n-502,n-503,n-601,n-602
+#SBATCH --nodelist=n-202,n-203,n-204,n-205
 #SBATCH --export=ALL
 
 set -euo pipefail
@@ -45,6 +45,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 # ── Auto-resubmit: preserve original job ID across continuation jobs ──
 export TIGER_ORIGINAL_JOB_ID="${TIGER_ORIGINAL_JOB_ID:-${SLURM_JOB_ID}}"
+export TIGER_JOB_NAME="${TIGER_JOB_NAME:-${SLURM_JOB_NAME:-tiger-train}}"
 # Stop 30min before 24h wall time so checkpoint can be saved (23h = 82800s)
 export TIGER_TIME_LIMIT_SECS="${TIGER_TIME_LIMIT_SECS:-82800}"
 echo "TIGER_ORIGINAL_JOB_ID = $TIGER_ORIGINAL_JOB_ID"

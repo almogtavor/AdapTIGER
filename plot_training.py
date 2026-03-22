@@ -1,44 +1,67 @@
 #!/usr/bin/env python3
-"""Plot training curves for all TIGER+ experiments from log files."""
+"""Plot TIGER+ training curves and adaptive-boundary checkpoint visualizations."""
 
-import re
-import os
+import argparse
+import csv
 import glob
+import os
+import re
+
 import matplotlib
-matplotlib.use('Agg')
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 
-LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
-OUTPUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "all_jobs_chart.png")
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+LOG_DIR = os.path.join(ROOT_DIR, "logs")
+CHECKPOINT_DIR = os.path.join(ROOT_DIR, "Experiments", "checkpoint")
+CONFIG_DIR = os.path.join(ROOT_DIR, "configs")
+TRAINING_OUTPUT = os.path.join(ROOT_DIR, "all_jobs_chart.png")
+ORANGE_BOUNDARY_OUTPUT = os.path.join(
+    ROOT_DIR, "orange_adaptive_boundaries_last_checkpoint.png"
+)
+ORANGE_BOUNDARY_CSV = os.path.join(
+    ROOT_DIR, "orange_adaptive_boundaries_last_checkpoint.csv"
+)
 
-# ── Define experiments ──
-# Each experiment: (label, color, marker, list of (job_id, checkpoint_job_id) tuples)
-# Jobs in the same experiment are chained (resumed from each other).
-# We merge them by keeping the latest data per epoch.
+# Each experiment is defined as a chained list of resumed jobs.
 EXPERIMENTS = [
     {
-        "label": "Regular TIGER",
+        "label": "Regular TIGER (3.0s)",
         "color": "#2ca02c",
         "marker": "o",
-        "jobs": [156483, 157735],
+        "jobs": [156483, 157735, 192394],
+    },
+    {
+        "label": "Regular TIGER (2.5s)",
+        "color": "#8c564b",
+        "marker": "o",
+        "jobs": [180700, 181055, 183631, 186142],
+    },
+    {
+        "label": "Adaptive-BandMix",
+        "color": "#d62728",
+        "marker": "D",
+        "jobs": [187062, 189887, 189921, 192395],
+    },
+    {
+        "label": "BandMix",
+        "color": "#1f77b4",
+        "marker": "s",
+        "jobs": [181058, 181380, 181847, 181896, 181945, 183668, 183757, 183811, 183880, 183943, 184009, 186465],
     },
     {
         "label": "Adaptive Boundaries",
-        "color": "#d62728",
-        "marker": "D",
-        "jobs": [175222],
-    },
-    {
-        "label": "Anchor+Offset (Fixed)",
-        "color": "#1f77b4",
-        "marker": "s",
-        "jobs": [175223],
-    },
-    {
-        "label": "Anchor+Offset (Adaptive)",
-        "color": "#9467bd",
+        "color": "#ff7f0e",
         "marker": "^",
-        "jobs": [175224],
+        "jobs": [187061, 189857, 189920, 192357],
+    },
+    {
+        "label": "Adaptive Boundaries (3.0s, seed=1337)",
+        "color": "#006400",
+        "marker": "v",
+        "jobs": [189943, 192358],
     },
 ]
 
@@ -58,24 +81,24 @@ def parse_log(job_id):
     epochs = {}
     with open(log_path) as f:
         for line in f:
-            m = pattern.search(line)
-            if m:
-                epoch = int(m.group(1))
-                train_loss = float(m.group(2))
-                val_loss = float(m.group(3))
-                epochs[epoch] = (train_loss, val_loss)  # last write wins (dedup DDP)
+            match = pattern.search(line)
+            if match:
+                epoch = int(match.group(1))
+                train_loss = float(match.group(2))
+                val_loss = float(match.group(3))
+                epochs[epoch] = (train_loss, val_loss)
     return epochs
 
 
 def merge_jobs(job_ids):
     """Merge epoch data across chained jobs, later jobs override earlier ones."""
     merged = {}
-    for jid in job_ids:
-        merged.update(parse_log(jid))
+    for job_id in job_ids:
+        merged.update(parse_log(job_id))
     return merged
 
 
-def main():
+def plot_training_curves(output_path=TRAINING_OUTPUT):
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(18, 7))
 
     for exp in EXPERIMENTS:
@@ -84,30 +107,280 @@ def main():
             continue
 
         epochs = sorted(data.keys())
-        train = [data[e][0] for e in epochs]
-        val = [data[e][1] for e in epochs]
+        train = [data[epoch][0] for epoch in epochs]
+        val = [data[epoch][1] for epoch in epochs]
 
         max_epoch = max(epochs)
         best_val = min(val)
         suffix = f" (ep {max_epoch}, val {best_val:.1f})"
 
-        ax1.plot(epochs, train, color=exp["color"], marker=exp["marker"],
-                 markersize=4, label=exp["label"] + suffix, linewidth=2, alpha=0.85)
-        ax2.plot(epochs, val, color=exp["color"], marker=exp["marker"],
-                 markersize=4, label=exp["label"] + suffix, linewidth=2, alpha=0.85)
+        ax1.plot(
+            epochs,
+            train,
+            color=exp["color"],
+            marker=exp["marker"],
+            markersize=4,
+            label=exp["label"] + suffix,
+            linewidth=2,
+            alpha=0.85,
+        )
+        ax2.plot(
+            epochs,
+            val,
+            color=exp["color"],
+            marker=exp["marker"],
+            markersize=4,
+            label=exp["label"] + suffix,
+            linewidth=2,
+            alpha=0.85,
+        )
 
-    for ax, title, ylabel in [(ax1, 'Training Loss', 'Train Loss (neg SI-SDR)'),
-                               (ax2, 'Validation Loss', 'Val Loss (neg SI-SDR)')]:
-        ax.set_xlabel('Epoch', fontsize=12)
+    for ax, title, ylabel in [
+        (ax1, "Training Loss", "Train Loss (neg SI-SDR)"),
+        (ax2, "Validation Loss", "Val Loss (neg SI-SDR)"),
+    ]:
+        ax.set_xlabel("Epoch", fontsize=12)
         ax.set_ylabel(ylabel, fontsize=12)
-        ax.set_title(title, fontsize=14, fontweight='bold')
-        ax.legend(fontsize=9, loc='lower left')
+        ax.set_title(title, fontsize=14, fontweight="bold")
+        ax.legend(fontsize=9, loc="upper right")
         ax.grid(True, alpha=0.3)
 
-    fig.suptitle('TIGER+ Training: All Experiments Comparison', fontsize=16, fontweight='bold', y=1.02)
+    fig.suptitle(
+        "TIGER+ Training: All Experiments Comparison",
+        fontsize=16,
+        fontweight="bold",
+        y=1.02,
+    )
     plt.tight_layout()
-    plt.savefig(OUTPUT, dpi=150, bbox_inches='tight')
-    print(f"Saved to {OUTPUT}")
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved to {output_path}")
+
+
+def _strip_lightning_prefix(state_dict):
+    cleaned = {}
+    for key, value in state_dict.items():
+        if key.startswith("audio_model."):
+            cleaned[key[len("audio_model.") :]] = value
+        elif key.startswith("model."):
+            cleaned[key[len("model.") :]] = value
+        else:
+            cleaned[key] = value
+    return cleaned
+
+
+def _find_latest_checkpoint_for_jobs(job_ids):
+    """Find the latest existing checkpoint for a chained experiment."""
+    for job_id in reversed(job_ids):
+        exp_dirs = sorted(glob.glob(os.path.join(CHECKPOINT_DIR, f"*-{job_id}")))
+        for exp_dir in reversed(exp_dirs):
+            last_ckpt = os.path.join(exp_dir, "last.ckpt")
+            if os.path.exists(last_ckpt):
+                return job_id, exp_dir, last_ckpt
+
+            epoch_ckpts = sorted(glob.glob(os.path.join(exp_dir, "epoch=*.ckpt")))
+            if epoch_ckpts:
+                return job_id, exp_dir, epoch_ckpts[-1]
+
+    raise FileNotFoundError(f"No checkpoint found for jobs: {job_ids}")
+
+
+def _load_model_from_ckpt(config_path, ckpt_path):
+    import contextlib
+    import io
+
+    import torch
+    import yaml
+
+    import look2hear.models
+
+    with open(config_path) as f:
+        conf = yaml.safe_load(f)
+
+    model_class = getattr(look2hear.models, conf["audionet"]["audionet_name"])
+    with contextlib.redirect_stdout(io.StringIO()):
+        model = model_class(
+            sample_rate=conf["datamodule"]["data_config"]["sample_rate"],
+            **conf["audionet"]["audionet_config"],
+        )
+
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    state = ckpt.get("state_dict", ckpt)
+    model.load_state_dict(_strip_lightning_prefix(state), strict=True)
+    model.eval()
+    return model
+
+
+def _write_boundary_csv(
+    csv_path,
+    initial_widths,
+    learned_widths,
+    initial_bounds,
+    learned_bounds,
+):
+    with open(csv_path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(
+            [
+                "band_idx",
+                "initial_width",
+                "learned_width",
+                "delta_width",
+                "initial_lo",
+                "initial_hi",
+                "learned_lo",
+                "learned_hi",
+            ]
+        )
+        for idx in range(len(initial_widths)):
+            writer.writerow(
+                [
+                    idx,
+                    f"{initial_widths[idx]:.6f}",
+                    f"{learned_widths[idx]:.6f}",
+                    f"{learned_widths[idx] - initial_widths[idx]:.6f}",
+                    f"{initial_bounds[idx]:.6f}",
+                    f"{initial_bounds[idx + 1]:.6f}",
+                    f"{learned_bounds[idx]:.6f}",
+                    f"{learned_bounds[idx + 1]:.6f}",
+                ]
+            )
+
+
+def plot_orange_adaptive_boundaries(
+    output_path=ORANGE_BOUNDARY_OUTPUT,
+    csv_path=ORANGE_BOUNDARY_CSV,
+):
+    exp = next(item for item in EXPERIMENTS if item["label"] == "Adaptive Boundaries")
+    job_id, exp_dir, ckpt_path = _find_latest_checkpoint_for_jobs(exp["jobs"])
+    config_path = os.path.join(CONFIG_DIR, "tiger-adaptive-boundaries.yml")
+    model = _load_model_from_ckpt(config_path, ckpt_path)
+
+    info = model.get_learned_boundaries()
+    learned_widths = np.asarray(info["widths"], dtype=float)
+    learned_bounds = np.asarray(info["boundaries"], dtype=float)
+    initial_widths = np.asarray(model.band_width, dtype=float)
+    initial_bounds = np.concatenate(([0.0], np.cumsum(initial_widths)))
+    band_ids = np.arange(model.nband)
+
+    mean_abs_shift = np.abs(learned_widths - initial_widths).mean()
+    max_abs_shift = np.abs(learned_widths - initial_widths).max()
+
+    fig, (ax1, ax2) = plt.subplots(
+        2,
+        1,
+        figsize=(16, 9),
+        gridspec_kw={"height_ratios": [2.1, 1.2]},
+    )
+
+    ax1.bar(
+        band_ids - 0.2,
+        initial_widths,
+        width=0.4,
+        color="#c7c7c7",
+        edgecolor="#7f7f7f",
+        label="Original width",
+    )
+    ax1.bar(
+        band_ids + 0.2,
+        learned_widths,
+        width=0.4,
+        color=exp["color"],
+        alpha=0.9,
+        label="Learned width",
+    )
+    ax1.set_xlim(-1, model.nband)
+    ax1.set_ylabel("Width (STFT bins)", fontsize=12)
+    ax1.set_title("Final band widths by band index", fontsize=14, fontweight="bold")
+    ax1.grid(True, axis="y", alpha=0.3)
+    ax1.legend(loc="upper right")
+
+    for y_val, bounds, color, label in [
+        (0.0, initial_bounds, "#7f7f7f", "Original split"),
+        (1.0, learned_bounds, exp["color"], f"Checkpoint split (job {job_id})"),
+    ]:
+        for idx in range(model.nband):
+            ax2.hlines(
+                y=y_val,
+                xmin=bounds[idx],
+                xmax=bounds[idx + 1],
+                color=color,
+                linewidth=6,
+                alpha=0.95,
+            )
+        ax2.plot(
+            bounds,
+            np.full_like(bounds, y_val),
+            "|",
+            color=color,
+            markersize=18,
+            label=label,
+        )
+
+    ax2.set_xlim(0, model.enc_dim)
+    ax2.set_ylim(-0.5, 1.5)
+    ax2.set_yticks([0.0, 1.0])
+    ax2.set_yticklabels(["Original split", "Learned split"])
+    ax2.set_xlabel("STFT frequency bin", fontsize=12)
+    ax2.set_title("Selected boundary positions", fontsize=14, fontweight="bold")
+    ax2.grid(True, axis="x", alpha=0.25)
+    ax2.legend(loc="upper left")
+
+    fig.suptitle(
+        (
+            "Adaptive Boundaries (orange run): final checkpoint visualization\n"
+            f"{os.path.basename(exp_dir)} | {os.path.basename(ckpt_path)} | "
+            f"tau={info['tau']}, mean |delta|={mean_abs_shift:.3f}, max |delta|={max_abs_shift:.3f}"
+        ),
+        fontsize=15,
+        fontweight="bold",
+    )
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    _write_boundary_csv(
+        csv_path,
+        initial_widths=initial_widths,
+        learned_widths=learned_widths,
+        initial_bounds=initial_bounds,
+        learned_bounds=learned_bounds,
+    )
+
+    print(f"Saved to {output_path}")
+    print(f"Saved boundary table to {csv_path}")
+    print(
+        "Checkpoint summary: "
+        f"job={job_id}, ckpt={os.path.basename(ckpt_path)}, "
+        f"mean_abs_width_shift={mean_abs_shift:.4f}, max_abs_width_shift={max_abs_shift:.4f}"
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--plot",
+        choices=["training", "orange-boundaries"],
+        default="training",
+        help="Which visualization to generate.",
+    )
+    parser.add_argument(
+        "--output",
+        help="Optional output image path. Defaults depend on the selected plot.",
+    )
+    parser.add_argument(
+        "--csv-output",
+        help="Optional CSV path for the orange-boundaries summary table.",
+    )
+    args = parser.parse_args()
+
+    if args.plot == "training":
+        plot_training_curves(output_path=args.output or TRAINING_OUTPUT)
+    else:
+        plot_orange_adaptive_boundaries(
+            output_path=args.output or ORANGE_BOUNDARY_OUTPUT,
+            csv_path=args.csv_output or ORANGE_BOUNDARY_CSV,
+        )
 
 
 if __name__ == "__main__":

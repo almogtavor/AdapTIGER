@@ -11,8 +11,9 @@ audionet:
     num_sources: 2
     adaptive_boundaries: false
     boundary_router: true
-    router_alpha: 0.1
+    router_alpha: 0.3
     boundary_tau: 0.7
+    boundary_warmup_epochs: 5
 
 # Loss config
 loss:
@@ -32,7 +33,7 @@ loss:
 # Training config
 training:
   system: AudioLightningModule
-  gpus: [0, 1, 2, 3, 4, 5, 6]
+  gpus: [0, 1, 2, 3, 4, 5, 6, 7]
   parallel: ddp
   epochs: 100
   early_stop:

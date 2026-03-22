@@ -2,3 +2,68 @@ exp_name,slurm_job_id,training_time,epochs,num_gpus,gpu_type,peak_gpu_mem_gb,mod
 TIGER-EchoSet-8GPU,156483,19h32m50s,50,8,NVIDIA RTX A6000,,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.91,13.46,12.73,13.34,2.53,2.18,4604
 TIGER-EchoSet-8GPU-157735,157735,22h49m54s,58,8,NVIDIA RTX A6000,11.06,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.41,13.83,13.22,13.72,2.3,2.09,4604
 TIGER-EchoSet-8GPU-157735,157735,22h49m54s,58,8,NVIDIA RTX A6000,11.06,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.41,13.83,13.22,13.72,2.3,2.09,4604
+TIGER-AnchorOffset-Fixed-170985,170985,17h15m18s,11,2,NVIDIA RTX A5000,11.06,585904,2.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,10.45,11.08,10.26,10.97,2.84,2.57,4604
+TIGER-AnchorOffset-Fixed-170985,170985,17h15m18s,11,2,NVIDIA RTX A5000,11.06,585904,2.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,10.45,11.08,10.26,10.97,2.84,2.57,4604
+TIGER-AnchorOffset-Fixed-170985,170985,17h15m18s,11,2,NVIDIA RTX A5000,11.06,585904,2.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,10.45,11.08,10.26,10.97,2.84,2.57,4604
+TIGER-AnchorOffset-Fixed-170985,170985,17h15m18s,11,2,NVIDIA RTX A5000,11.06,585904,2.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,10.45,11.08,10.26,10.97,2.84,2.57,4604
+TIGER-AnchorOffset-Fixed-170985,170985,17h15m18s,11,2,NVIDIA RTX A5000,11.06,585904,2.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,10.45,11.08,10.26,10.97,2.84,2.57,4604
+TIGER-AnchorOffset-Fixed-170985,170985,17h15m18s,11,2,NVIDIA RTX A5000,11.06,585904,2.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,10.45,11.08,10.26,10.97,2.84,2.57,4604
+TIGER-RouterWarmup-v3-181947,181947,22h39m00s,35,8,,9.24,843774,3.5,0.001,pairwise_neg_snr,pairwise_neg_sisdr,9.01,10.6,8.82,10.49,2.42,2.26,4604
+TIGER-RouterWarmup-v3-181947,181947,22h39m00s,35,8,,9.24,843774,3.5,0.001,pairwise_neg_snr,pairwise_neg_sisdr,9.01,10.6,8.82,10.49,2.42,2.25,4604
+TIGER-RouterWarmup-v3-181947,181947,22h39m00s,35,8,,9.24,843774,3.5,0.001,pairwise_neg_snr,pairwise_neg_sisdr,9.01,10.6,8.82,10.49,2.42,2.25,4604
+TIGER-RouterWarmup-v3-181947,181947,22h39m00s,35,8,,9.24,843774,3.5,0.001,pairwise_neg_snr,pairwise_neg_sisdr,9.01,10.6,8.82,10.49,2.42,2.25,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.49,13.06,12.31,12.94,2.54,2.18,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.49,13.06,12.31,12.94,2.54,2.18,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.49,13.06,12.31,12.94,2.54,2.18,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.49,13.06,12.31,12.94,2.54,2.18,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.49,13.06,12.31,12.94,2.54,2.18,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.49,13.06,12.31,12.94,2.54,2.18,4604
+TIGER-AdaptiveBandMix-181946,181946,22h56m31s,38,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.86,13.45,12.68,13.33,2.37,2.07,4604
+TIGER-AdaptiveBandMix-181946,181946,22h56m31s,38,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.86,13.45,12.68,13.33,2.37,2.07,4604
+TIGER-AdaptiveBandMix-181946,181946,22h56m31s,38,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.86,13.45,12.68,13.33,2.37,2.07,4604
+TIGER-AdaptiveBandMix-181946,181946,22h56m31s,38,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.86,13.45,12.68,13.33,2.37,2.07,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.12,13.59,12.93,13.47,2.38,2.12,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.15,13.65,12.96,13.53,2.46,2.11,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.15,13.65,12.96,13.53,2.46,2.11,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.15,13.65,12.96,13.53,2.46,2.11,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.15,13.65,12.96,13.53,2.46,2.11,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.15,13.65,12.96,13.53,2.46,2.11,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.15,13.65,12.96,13.53,2.46,2.11,4604
+TIGER-BandMix-181945,181945,22h44m48s,40,8,,9.24,822133,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.15,13.65,12.96,13.53,2.46,2.11,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.39,13.85,13.21,13.73,2.35,2.08,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.39,13.85,13.21,13.73,2.35,2.08,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.39,13.85,13.21,13.73,2.35,2.08,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.39,13.85,13.21,13.73,2.35,2.08,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.39,13.85,13.21,13.73,2.35,2.08,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.39,13.85,13.21,13.73,2.35,2.08,4604
+TIGER-Baseline-25s-181055,181055,22h53m46s,38,8,,9.23,821932,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.39,13.85,13.21,13.73,2.35,2.08,4604
+TIGER-Adaptive-Tau07-187061,187061,22h37m51s,36,8,,9.23,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.68,13.32,12.49,13.2,2.52,2.14,4604
+TIGER-Adaptive-Tau07-187061,187061,22h37m51s,36,8,,9.23,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.68,13.32,12.49,13.2,2.52,2.14,4604
+TIGER-Adaptive-Tau07-187061,187061,22h37m51s,36,8,,9.23,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.68,13.32,12.49,13.2,2.52,2.14,4604
+TIGER-Adaptive-Tau07-187061,187061,22h37m51s,36,8,,9.23,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.68,13.32,12.49,13.2,2.52,2.14,4604
+TIGER-Adaptive-Tau07-187061,187061,22h37m51s,36,8,,9.23,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.68,13.32,12.49,13.2,2.52,2.14,4604
+TIGER-Adaptive-Tau07-187061,187061,22h37m51s,36,8,,9.23,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.68,13.32,12.49,13.2,2.52,2.14,4604
+TIGER-Adaptive-Tau07-187061,187061,22h37m51s,36,8,,9.23,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,12.68,13.32,12.49,13.2,2.52,2.14,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-AdaptiveBandMix-187062,187062,22h53m15s,34,8,,9.24,822200,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.03,13.62,12.84,13.5,2.42,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
+TIGER-Adaptive-3s-189943,189943,22h36m13s,27,8,,11.06,821999,3.4,0.001,pairwise_neg_snr,pairwise_neg_sisdr,13.49,14.02,13.3,13.9,2.37,2.07,4604
