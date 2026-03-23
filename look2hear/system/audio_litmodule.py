@@ -74,18 +74,7 @@ class AudioLightningModule(pl.LightningModule):
         return self.audio_model(wav)
 
     def on_train_epoch_start(self):
-        # Router warmup: linearly increase offset influence over N epochs
-        warmup = getattr(self.audio_model, 'router_warmup_epochs', 0)
-        if warmup > 0:
-            factor = min(1.0, self.current_epoch / warmup)
-            self.audio_model._warmup_factor = factor
-
-        # Boundary warmup: freeze boundary_logits for first N epochs
-        bw = getattr(self.audio_model, 'boundary_warmup_epochs', 0)
-        if bw > 0 and hasattr(self.audio_model, 'boundary_logits'):
-            bl = self.audio_model.boundary_logits
-            if isinstance(bl, torch.nn.Parameter):
-                bl.requires_grad_(self.current_epoch >= bw)
+        pass
 
     def training_step(self, batch, batch_nb):
         mixtures, targets, _ = batch
@@ -117,28 +106,6 @@ class AudioLightningModule(pl.LightningModule):
         # print(mixtures.shape)
         est_sources = self(mixtures)
         loss = self.loss_func["train"](est_sources, targets)
-
-        # Optional soft merge regularizer: encourages similar BN/mask heads
-        # across selected repeated-width groups without hard-tying modules.
-        merge_reg_fn = getattr(self.audio_model, "get_merge_regularizer", None)
-        merge_reg_weight = float(getattr(self.audio_model, "merge_regularizer_weight", 0.0))
-        if callable(merge_reg_fn) and merge_reg_weight > 0:
-            merge_reg = merge_reg_fn()
-            if merge_reg is not None:
-                loss = loss + merge_reg_weight * merge_reg
-                self.log(
-                    "train_merge_reg",
-                    merge_reg,
-                    on_epoch=True,
-                    prog_bar=False,
-                    sync_dist=True,
-                    logger=True,
-                )
-
-        # Offset regularization for router-based adaptive boundaries
-        offset_reg = getattr(self.audio_model, '_offset_reg', None)
-        if offset_reg is not None and offset_reg > 0:
-            loss = loss + 0.01 * offset_reg
 
         self.log(
             "train_loss",
@@ -206,11 +173,6 @@ class AudioLightningModule(pl.LightningModule):
         self.logger.experiment.log(
             {"val_pit_sisnr": -val_loss, "epoch": self.current_epoch}
         )
-
-        # Log learned band boundaries if adaptive
-        if getattr(self.audio_model, 'adaptive_boundaries', False):
-            from .boundary_logging import log_boundary_charts
-            log_boundary_charts(self.logger, self.audio_model, self.current_epoch)
 
         # test
         if (self.trainer.current_epoch) % 10 == 0:

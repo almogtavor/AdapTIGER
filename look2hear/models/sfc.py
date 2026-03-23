@@ -106,11 +106,11 @@ class SFCEncoder(nn.Module):
         # Project from d_inner to separator feature dim
         self.output_proj = nn.Linear(d_inner, d_model)
 
-        # Position bias: encodes band structure, scaled by learnable slope
+        # Position bias: learnable, encodes band structure (SFC paper default E10)
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
-        # Learnable slope per head (SFC paper: γ scales the bias so QK^T can compete)
-        self.slope = nn.Parameter(torch.full((1, n_heads, 1, 1), 0.01))
+        # Fixed slope γ=1 (SFC paper: γ fixed at 1, P learnable)
+        self.register_buffer('slope', torch.ones(1, n_heads, 1, 1))
 
     def forward(self, spec_RI):
         """
@@ -158,10 +158,11 @@ class SFCDecoder(nn.Module):
         # Project to mask: 4 = 2 (mag/gate sigmoid) × 2 (real/imag)
         self.output_proj = nn.Linear(d_inner, num_sources * 4)
 
-        # Position bias: transposed from encoder's, scaled by learnable slope
+        # Position bias: learnable, transposed from encoder's (SFC paper default E10)
         _, dec_bias = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(dec_bias)
-        self.slope = nn.Parameter(torch.full((1, n_heads, 1, 1), 0.01))
+        # Fixed slope γ=1 (SFC paper: γ fixed at 1, P learnable)
+        self.register_buffer('slope', torch.ones(1, n_heads, 1, 1))
 
     def forward(self, sep_output):
         """

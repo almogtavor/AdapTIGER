@@ -233,3 +233,4 @@ tests/
 wandb/
 tiger-paper/
 input_adaptive_SFC/
+attention_residual/

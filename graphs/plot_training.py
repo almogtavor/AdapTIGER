@@ -14,9 +14,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-LOG_DIR = os.path.join(ROOT_DIR, "logs")
-CHECKPOINT_DIR = os.path.join(ROOT_DIR, "Experiments", "checkpoint")
-CONFIG_DIR = os.path.join(ROOT_DIR, "configs")
+PROJECT_DIR = os.path.dirname(ROOT_DIR)
+LOG_DIR = os.path.join(PROJECT_DIR, "logs")
+CHECKPOINT_DIR = os.path.join(PROJECT_DIR, "Experiments", "checkpoint")
+CONFIG_DIR = os.path.join(PROJECT_DIR, "configs")
 TRAINING_OUTPUT = os.path.join(ROOT_DIR, "all_jobs_chart.png")
 ORANGE_BOUNDARY_OUTPUT = os.path.join(
     ROOT_DIR, "orange_adaptive_boundaries_last_checkpoint.png"
@@ -67,7 +68,25 @@ EXPERIMENTS = [
         "label": "AdapTIGER (3.0s, seed=1337)",
         "color": "#15B4E6",
         "marker": "P",
-        "jobs": [196767],
+        "jobs": [197124],
+    },
+    {
+        "label": "AdapTIGER (3.0s, seed=1338)",
+        "color": "#0E8AB3",
+        "marker": "P",
+        "jobs": [197125],
+    },
+    {
+        "label": "AdapTIGER (3.0s, seed=1339)",
+        "color": "#0A6080",
+        "marker": "P",
+        "jobs": [197126],
+    },
+    {
+        "label": "Regular TIGER (3.0s, seed=1338)",
+        "color": "#B37A65",
+        "marker": "o",
+        "jobs": [197127],
     },
 ]
 

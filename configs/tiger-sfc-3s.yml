@@ -11,8 +11,6 @@ audionet:
     win: 640
     stride: 160
     num_sources: 2
-    adaptive_boundaries: false
-    band_mix: false
     use_sfc: true
     sfc_d_inner: 16
     sfc_n_heads: 1

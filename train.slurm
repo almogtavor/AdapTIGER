@@ -46,9 +46,13 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # ── Auto-resubmit: preserve original job ID across continuation jobs ──
 export TIGER_ORIGINAL_JOB_ID="${TIGER_ORIGINAL_JOB_ID:-${SLURM_JOB_ID}}"
 export TIGER_JOB_NAME="${TIGER_JOB_NAME:-${SLURM_JOB_NAME:-tiger-train}}"
+export TIGER_PARTITION="${TIGER_PARTITION:-${SLURM_JOB_PARTITION:-killable}}"
+export TIGER_ACCOUNT="${TIGER_ACCOUNT:-${SLURM_JOB_ACCOUNT:-}}"
+export TIGER_NODELIST="${TIGER_NODELIST:-}"
 # Stop 30min before 24h wall time so checkpoint can be saved (23h = 82800s)
 export TIGER_TIME_LIMIT_SECS="${TIGER_TIME_LIMIT_SECS:-82800}"
 echo "TIGER_ORIGINAL_JOB_ID = $TIGER_ORIGINAL_JOB_ID"
+echo "TIGER_PARTITION       = $TIGER_PARTITION"
 echo "TIGER_TIME_LIMIT_SECS = $TIGER_TIME_LIMIT_SECS"
 
 # ── Load .env (contains WANDB_API_KEY, HUGGINGFACE_HUB_TOKEN) ──

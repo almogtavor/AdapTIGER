@@ -5,6 +5,10 @@ import contextlib
 import io
 import json
 import os
+import sys
+
+# Ensure project root is on sys.path so `look2hear` is importable
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import matplotlib
 matplotlib.use("Agg")
@@ -17,13 +21,13 @@ import yaml
 
 import look2hear.models
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CKPT_DIR = os.path.join(ROOT, "Experiments", "checkpoint")
 OUTPUT_DIR = os.path.join(ROOT, "analysis_outputs", "sfc_interpretability")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 # --- Experiment paths ---
-SFC_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-SFC-3s-196767")
+SFC_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-SFC-3s-197124")
 SFC_CONFIG = os.path.join(ROOT, "configs", "tiger-sfc-3s.yml")
 
 BASELINE_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-EchoSet-8GPU-157735")
@@ -56,7 +60,8 @@ def load_model(config_path, ckpt_dir, ckpt_name="last.ckpt"):
             cleaned[k] = v
     model.load_state_dict(cleaned, strict=True)
     model.eval()
-    return model, conf
+    epoch = ckpt.get("epoch", None)
+    return model, conf, epoch
 
 
 def get_test_audio(test_dir, idx=0, sr=16000, duration=3.0):
@@ -207,7 +212,7 @@ def plot_chart1_attention_heatmap(attn_weights, pos_bias, band_widths, output_pa
     print(f"Saved Chart 1: {pdf_path}")
 
 
-def plot_chart2_input_adaptivity(model, band_widths, test_dir, output_path):
+def plot_chart2_input_adaptivity(model, band_widths, test_dir, output_path, epoch=None):
     """Chart 2: Input-adaptivity - how attention changes across different inputs.
 
     Shows attention weight variance across multiple test samples,
@@ -335,8 +340,9 @@ def plot_chart2_input_adaptivity(model, band_widths, test_dir, output_path):
     ax.legend(fontsize=9)
     ax.grid(True, alpha=0.3)
 
+    epoch_str = f"epoch {epoch}" if epoch is not None else "latest checkpoint"
     fig.suptitle("AdapTIGER: Input-Adaptive Frequency Processing\n"
-                 f"(analyzed on {n_samples} test samples, epoch ~27)",
+                 f"(analyzed on {n_samples} test samples, {epoch_str})",
                  fontsize=15, fontweight="bold", y=1.02)
     plt.tight_layout()
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
@@ -349,8 +355,9 @@ def plot_chart2_input_adaptivity(model, band_widths, test_dir, output_path):
 
 def main():
     print("Loading AdapTIGER model...")
-    sfc_model, sfc_conf = load_model(SFC_CONFIG, SFC_CKPT_DIR)
+    sfc_model, sfc_conf, epoch = load_model(SFC_CONFIG, SFC_CKPT_DIR)
     band_widths = sfc_model.band_width
+    print(f"Loaded checkpoint at epoch {epoch}")
 
     print("Computing attention weights on test audio...")
     audio, sr = get_test_audio(TEST_DIR, idx=0)
@@ -366,6 +373,7 @@ def main():
     plot_chart2_input_adaptivity(
         sfc_model, band_widths, TEST_DIR,
         os.path.join(OUTPUT_DIR, "sfc_input_adaptivity.png"),
+        epoch=epoch,
     )
 
     print("Done!")

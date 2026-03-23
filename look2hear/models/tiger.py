@@ -472,6 +472,7 @@ class Recurrent(nn.Module):
         self.concat_block = nn.Sequential(
             nn.Conv2d(out_channels, out_channels, 1, 1, groups=out_channels), nn.PReLU()
         )
+        self.gradient_checkpointing = False
 
     def forward(self, x):
         # B, nband, N, T
@@ -480,10 +481,15 @@ class Recurrent(nn.Module):
         mixture = x.clone()
         for i in range(self.iter):
             if i == 0:
-                x = self.freq_time_process(x, B, nband, N, T) # B, N, nband, T
+                inp = x
             else:
-                x = self.freq_time_process(self.concat_block(mixture + x), B, nband, N, T) # B, N, nband, T
-                
+                inp = self.concat_block(mixture + x)
+            if self.gradient_checkpointing and self.training:
+                x = torch.utils.checkpoint.checkpoint(
+                    self.freq_time_process, inp, B, nband, N, T, use_reentrant=False)
+            else:
+                x = self.freq_time_process(inp, B, nband, N, T)
+
         return x.permute(0, 2, 1, 3).contiguous() # B, nband, N, T
     
     def freq_time_process(self, x, B, nband, N, T):
@@ -506,26 +512,6 @@ class Recurrent(nn.Module):
         x = frame_fea + residual_2 # B, N, nband, T
         return x
         
-class BandMix(nn.Module):
-    """Learnable cross-band feature mixing via additive residual.
-    Each band can borrow from its neighbors: out[k] = x[k] + sum(w * neighbors).
-    Initialized to exact identity (all weights = 0) with healthy gradients."""
-    def __init__(self, nband, radius=1):
-        super().__init__()
-        self.nband = nband
-        self.radius = radius
-        self.width = 2 * radius + 1
-        self.mix_weight = nn.Parameter(torch.zeros(nband, self.width))
-
-    def forward(self, x):
-        # x: (B, nband, N, T)
-        x_pad = F.pad(x, (0, 0, 0, 0, self.radius, self.radius))  # pad band dim
-        residual = torch.zeros_like(x)
-        for i in range(self.width):
-            residual = residual + self.mix_weight[:, i].view(1, -1, 1, 1) * x_pad[:, i:i+self.nband]
-        return x + residual
-
-
 class TIGER(BaseModel):
     def __init__(
         self,
@@ -541,22 +527,15 @@ class TIGER(BaseModel):
         stride=512,
         num_sources=2,
         sample_rate=44100,
-        adaptive_boundaries=False,
-        boundary_tau=0.7,
-        boundary_router=False,
-        router_alpha=0.1,
-        router_warmup_epochs=0,
-        boundary_warmup_epochs=0,
-        band_mix=False,
-        band_mix_radius=1,
-        share_band_widths=None,
-        share_components=None,
-        merge_regularizer_widths=None,
-        merge_regularizer_components=None,
-        merge_regularizer_weight=0.0,
         use_sfc=False,
         sfc_d_inner=64,
         sfc_n_heads=4,
+        # Deprecated params kept for checkpoint/config compat (ignored)
+        adaptive_boundaries=False, boundary_tau=0.7, boundary_router=False,
+        router_alpha=0.1, router_warmup_epochs=0, boundary_warmup_epochs=0,
+        band_mix=False, band_mix_radius=1, share_band_widths=None,
+        share_components=None, merge_regularizer_widths=None,
+        merge_regularizer_components=None, merge_regularizer_weight=0.0,
     ):
         super(TIGER, self).__init__(sample_rate=sample_rate)
         
@@ -582,29 +561,12 @@ class TIGER(BaseModel):
         self.nband = len(self.band_width)
         print(self.band_width)
 
-        self.adaptive_boundaries = adaptive_boundaries
-        self.boundary_router = boundary_router
-        self.use_interp_bands = adaptive_boundaries or boundary_router
-
-        if self.use_interp_bands:
-            init_widths = torch.tensor(self.band_width, dtype=torch.float32)
-            init_logits = torch.log(torch.expm1(init_widths.clamp(min=0.5)))
-            if adaptive_boundaries:
-                self.boundary_logits = nn.Parameter(init_logits)
-            else:
-                self.register_buffer('boundary_logits', init_logits)
-            self.boundary_tau = boundary_tau
-            self.boundary_warmup_epochs = boundary_warmup_epochs
-            if boundary_router:
-                self.router_alpha = router_alpha
-                self.router_warmup_epochs = router_warmup_epochs
-                self._warmup_factor = 0.0 if router_warmup_epochs > 0 else 1.0
-                self.router = nn.Linear(self.enc_dim, self.nband)
-                nn.init.zeros_(self.router.weight)
-                nn.init.zeros_(self.router.bias)
-
-        # Per-band encoder/decoder branches (skipped when SFC replaces them)
-        if not use_sfc:
+        self.use_sfc = use_sfc
+        if use_sfc:
+            from .sfc import SFCEncoder, SFCDecoder
+            self.sfc_encoder = SFCEncoder(self.enc_dim, self.nband, self.feature_dim, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
+            self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
+        else:
             self.BN = nn.ModuleList([])
             for i in range(self.nband):
                 self.BN.append(nn.Sequential(nn.GroupNorm(1, self.band_width[i]*2, self.eps),
@@ -619,220 +581,7 @@ class TIGER(BaseModel):
                                               )
                                 )
 
-        # Optional hard parameter sharing across heads with identical band width.
-        # This ties module objects (no added compute at inference or training).
-        if share_band_widths:
-            components = tuple(share_components or ("BN", "mask"))
-            self._apply_hard_head_sharing(share_band_widths, components)
-
-        self.merge_regularizer_widths = tuple(int(w) for w in (merge_regularizer_widths or []))
-        self.merge_regularizer_components = tuple(merge_regularizer_components or ("BN", "mask"))
-        self.merge_regularizer_weight = float(merge_regularizer_weight)
-
-        self.use_sfc = use_sfc
-        if use_sfc:
-            from .sfc import SFCEncoder, SFCDecoder
-            self.sfc_encoder = SFCEncoder(self.enc_dim, self.nband, self.feature_dim, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
-            self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
-
         self.separator = Recurrent(self.feature_dim, in_channels, self.nband, upsampling_depth, att_n_head, att_hid_chan, att_kernel_size, att_stride, num_blocks)
-
-        # Cross-band feature mixing (applied after BN stack, before separator)
-        self.band_mix_enabled = band_mix
-        if band_mix:
-            self.band_mixer = BandMix(self.nband, radius=band_mix_radius)
-
-    def _apply_hard_head_sharing(self, share_band_widths, components):
-        widths = {int(w) for w in share_band_widths}
-        for comp in components:
-            if comp not in ("BN", "mask"):
-                raise ValueError(f"Unsupported sharing component: {comp}")
-            modules = getattr(self, comp)
-            for width in widths:
-                idxs = [i for i, bw in enumerate(self.band_width) if int(bw) == width]
-                if len(idxs) <= 1:
-                    continue
-                shared_module = modules[idxs[0]]
-                for idx in idxs[1:]:
-                    modules[idx] = shared_module
-
-    def get_merge_regularizer(self):
-        if self.merge_regularizer_weight <= 0 or not self.merge_regularizer_widths:
-            return None
-
-        penalties = []
-        widths = set(self.merge_regularizer_widths)
-        for comp in self.merge_regularizer_components:
-            if comp not in ("BN", "mask"):
-                raise ValueError(f"Unsupported merge regularizer component: {comp}")
-            modules = getattr(self, comp)
-            for width in widths:
-                idxs = [i for i, bw in enumerate(self.band_width) if int(bw) == int(width)]
-                if len(idxs) <= 1:
-                    continue
-
-                vectors = []
-                for idx in idxs:
-                    params = [p.reshape(-1) for p in modules[idx].parameters() if p.requires_grad]
-                    if params:
-                        vectors.append(torch.cat(params, dim=0))
-                if len(vectors) <= 1:
-                    continue
-
-                stacked = torch.stack(vectors, dim=0)
-                center = stacked.mean(dim=0, keepdim=True)
-                penalties.append(((stacked - center) ** 2).mean())
-
-        if not penalties:
-            return None
-        return torch.stack(penalties).mean()
-
-    def _compute_boundaries(self, offsets=None):
-        """Compute band boundaries from learned width logits.
-
-        Returns boundaries as cumulative sums of softplus widths, normalized to
-        cover exactly enc_dim frequency bins.
-
-        Args:
-            offsets: (B, K) per-input width corrections from router, or None.
-        Returns:
-            boundaries: (K+1,) if global, (B, K+1) if per-input
-        """
-        logits = self.boundary_logits
-        if offsets is not None:
-            logits = logits.unsqueeze(0) + self.router_alpha * offsets  # (B, K)
-        widths = F.softplus(logits)
-        widths_norm = self.enc_dim * widths / widths.sum(-1, keepdim=True)
-        if offsets is not None:
-            zeros = torch.zeros(widths.shape[0], 1, device=widths.device)
-            boundaries = torch.cat([zeros, torch.cumsum(widths_norm, -1)], -1)  # (B, K+1)
-        else:
-            boundaries = torch.cat([torch.zeros(1, device=widths.device), torch.cumsum(widths_norm, 0)])  # (K+1,)
-        return boundaries
-
-    def _compute_sample_positions(self, boundaries):
-        """Compute interpolation sample positions for all bands.
-
-        For each band k with canonical width C_k, creates C_k evenly-spaced
-        sample positions within [b_k, b_{k+1}).  At initialization these are
-        exactly the original integer bin indices.
-
-        Returns:
-            positions: (sum_C_k,) if global, (B, sum_C_k) if per-input
-        """
-        per_input = boundaries.dim() == 2
-        all_positions = []
-        for k in range(self.nband):
-            C_k = self.band_width[k]
-            if per_input:
-                lo = boundaries[:, k:k+1]      # (B, 1)
-                hi = boundaries[:, k+1:k+2]    # (B, 1)
-                step = (hi - lo) / C_k
-                t = torch.arange(C_k, device=boundaries.device, dtype=boundaries.dtype)
-                positions = lo + t[None, :] * step  # (B, C_k)
-            else:
-                lo = boundaries[k]
-                hi = boundaries[k + 1]
-                step = (hi - lo) / C_k
-                t = torch.arange(C_k, device=boundaries.device, dtype=boundaries.dtype)
-                positions = lo + t * step  # (C_k,)
-            all_positions.append(positions)
-        if per_input:
-            return torch.cat(all_positions, dim=1).clamp(0, self.enc_dim - 1 - 1e-6)
-        else:
-            return torch.cat(all_positions).clamp(0, self.enc_dim - 1 - 1e-6)
-
-    def _resample_extract(self, spec_RI, positions):
-        """Extract all bands via linear interpolation at sample positions.
-
-        Args:
-            spec_RI: (B, 2, F, T)
-            positions: (N_total,) or (B, N_total)
-        Returns:
-            (B, 2, N_total, T) — interpolated spectrum at sample positions
-        """
-        per_input = positions.dim() == 2
-        pos_floor = positions.long().clamp(0, self.enc_dim - 1)
-        pos_ceil = (pos_floor + 1).clamp(max=self.enc_dim - 1)
-        frac = positions - pos_floor.float()
-
-        if per_input:
-            B, _, F, T = spec_RI.shape
-            N = positions.shape[1]
-            pf = pos_floor[:, None, :, None].expand(B, 2, N, T)
-            pc = pos_ceil[:, None, :, None].expand(B, 2, N, T)
-            fr = frac[:, None, :, None]
-            return spec_RI.gather(2, pf) * (1 - fr) + spec_RI.gather(2, pc) * fr
-        else:
-            fr = frac[None, None, :, None]
-            return spec_RI[:, :, pos_floor] * (1 - fr) + spec_RI[:, :, pos_ceil] * fr
-
-    def _resample_restore(self, est_real, est_imag, positions):
-        """Restore spectra to full frequency domain via fractional scatter.
-
-        This is the proper adjoint (transpose) of the linear interpolation
-        extraction. Each estimated value is distributed to its two nearest
-        frequency bins proportionally to the interpolation weights.
-
-        Args:
-            est_real, est_imag: (B, num_src, N_total, T)
-            positions: (N_total,) or (B, N_total)
-        Returns:
-            full_real, full_imag: (B, num_src, F, T)
-        """
-        per_input = positions.dim() == 2
-        B, S, N, T = est_real.shape
-
-        pos_floor = positions.long().clamp(0, self.enc_dim - 1)
-        pos_ceil = (pos_floor + 1).clamp(max=self.enc_dim - 1)
-        frac = positions - pos_floor.float()
-
-        full_real = est_real.new_zeros(B, S, self.enc_dim, T)
-        full_imag = est_imag.new_zeros(B, S, self.enc_dim, T)
-
-        if per_input:
-            pf = pos_floor[:, None, :, None].expand_as(est_real)
-            pc = pos_ceil[:, None, :, None].expand_as(est_real)
-            wf = (1 - frac)[:, None, :, None].expand_as(est_real)
-            wc = frac[:, None, :, None].expand_as(est_real)
-        else:
-            pf = pos_floor[None, None, :, None].expand_as(est_real)
-            pc = pos_ceil[None, None, :, None].expand_as(est_real)
-            wf = (1 - frac)[None, None, :, None].expand_as(est_real)
-            wc = frac[None, None, :, None].expand_as(est_real)
-
-        # Fractional scatter: distribute each estimate to floor and ceil bins
-        full_real.scatter_add_(2, pf, est_real * wf)
-        full_real.scatter_add_(2, pc, est_real * wc)
-        full_imag.scatter_add_(2, pf, est_imag * wf)
-        full_imag.scatter_add_(2, pc, est_imag * wc)
-
-        # Normalize by total interpolation weight landing on each bin
-        weight = est_real.new_zeros(B, 1, self.enc_dim, 1)
-        ones = est_real.new_ones(B, 1, N, 1)
-        if per_input:
-            pf_w = pos_floor[:, None, :, None].expand(B, 1, N, 1)
-            pc_w = pos_ceil[:, None, :, None].expand(B, 1, N, 1)
-            wf_w = (1 - frac)[:, None, :, None].expand(B, 1, N, 1)
-            wc_w = frac[:, None, :, None].expand(B, 1, N, 1)
-        else:
-            pf_w = pos_floor[None, None, :, None].expand(B, 1, N, 1)
-            pc_w = pos_ceil[None, None, :, None].expand(B, 1, N, 1)
-            wf_w = (1 - frac)[None, None, :, None].expand(B, 1, N, 1)
-            wc_w = frac[None, None, :, None].expand(B, 1, N, 1)
-
-        weight.scatter_add_(2, pf_w, ones * wf_w)
-        weight.scatter_add_(2, pc_w, ones * wc_w)
-        weight = weight.clamp(min=1e-8)
-
-        return full_real / weight, full_imag / weight
-
-    def get_learned_boundaries(self):
-        with torch.no_grad():
-            widths = F.softplus(self.boundary_logits)
-            widths_norm = self.enc_dim * widths / widths.sum()
-            boundaries = torch.cat([torch.zeros(1, device=widths.device), torch.cumsum(widths_norm, 0)])
-        return {"widths": widths_norm.cpu().tolist(), "boundaries": boundaries.cpu().tolist(), "tau": self.boundary_tau}
 
     def pad_input(self, input, window, stride):
         """
@@ -880,75 +629,6 @@ class TIGER(BaseModel):
             output = torch.istft(est_spec.view(batch_size*nch*self.num_output, self.enc_dim, -1),
                                  n_fft=self.win, hop_length=self.stride,
                                  window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
-        elif self.use_interp_bands:
-            # Learned/routed boundaries with interpolation-based band extraction
-            offsets = None
-            if self.boundary_router:
-                mag = spec.abs().mean(dim=-1)  # B*nch, F
-                offsets = self.router(mag)      # B*nch, K
-                offsets = offsets * self._warmup_factor
-                self._offset_reg = (offsets ** 2).mean()
-            else:
-                self._offset_reg = torch.tensor(0.0, device=input.device)
-
-            boundaries = self._compute_boundaries(offsets)
-            positions = self._compute_sample_positions(boundaries)
-
-            # Extract bands via linear interpolation to canonical widths
-            extracted = self._resample_extract(spec_RI, positions)  # B*nch, 2, N_total, T
-
-            # Per-band normalization and bottleneck
-            subband_feature = []
-            band_spec_real = []
-            band_spec_imag = []
-            idx = 0
-            for i in range(self.nband):
-                bw = self.band_width[i]
-                band_ri = extracted[:, :, idx:idx+bw]  # B*nch, 2, bw, T
-                band_spec_real.append(band_ri[:, 0])   # B*nch, bw, T
-                band_spec_imag.append(band_ri[:, 1])
-                subband_feature.append(self.BN[i](band_ri.reshape(batch_size*nch, bw*2, -1)))
-                idx += bw
-            subband_feature = torch.stack(subband_feature, 1)  # B*nch, nband, N, T
-
-            # Cross-band feature mixing (stabilizes adaptive boundary learning)
-            if self.band_mix_enabled:
-                subband_feature = self.band_mixer(subband_feature)
-
-            # separator
-            sep_output = self.separator(subband_feature)
-            sep_output = sep_output.view(batch_size*nch, self.nband, self.feature_dim, -1)
-
-            # Per-band mask estimation and complex masking in canonical space
-            all_est_real = []
-            all_est_imag = []
-            for i in range(self.nband):
-                bw = self.band_width[i]
-                this_output = self.mask[i](sep_output[:,i]).view(batch_size*nch, 2, 2, self.num_output, bw, -1)
-                this_mask = this_output[:,0] * torch.sigmoid(this_output[:,1])
-                this_mask_real = this_mask[:,0]  # B*nch, num_src, BW, T
-                this_mask_imag = this_mask[:,1]
-                # force mask sum to 1
-                this_mask_real = this_mask_real - (this_mask_real.sum(1, keepdim=True) - 1) / self.num_output
-                this_mask_imag = this_mask_imag - this_mask_imag.sum(1, keepdim=True) / self.num_output
-                # complex masking in canonical space
-                bsr = band_spec_real[i].unsqueeze(1)   # B*nch, 1, BW, T
-                bsi = band_spec_imag[i].unsqueeze(1)
-                est_real = bsr * this_mask_real - bsi * this_mask_imag
-                est_imag = bsr * this_mask_imag + bsi * this_mask_real
-                all_est_real.append(est_real)
-                all_est_imag.append(est_imag)
-
-            all_est_real = torch.cat(all_est_real, 2)  # B*nch, num_src, N_total, T
-            all_est_imag = torch.cat(all_est_imag, 2)
-
-            # Restore to full frequency domain via scatter-interpolation
-            full_real, full_imag = self._resample_restore(all_est_real, all_est_imag, positions)
-            sep_spec = torch.complex(full_real, full_imag)  # B*nch, num_src, F, T
-
-            output = torch.istft(sep_spec.reshape(batch_size*nch*self.num_output, self.enc_dim, -1),
-                                 n_fft=self.win, hop_length=self.stride,
-                                 window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
         else:
             # Original fixed band split
             subband_spec_RI = []
@@ -964,10 +644,6 @@ class TIGER(BaseModel):
             for i in range(len(self.band_width)):
                 subband_feature.append(self.BN[i](subband_spec_RI[i].view(batch_size*nch, self.band_width[i]*2, -1)))
             subband_feature = torch.stack(subband_feature, 1)  # B, nband, N, T
-
-            # Cross-band feature mixing (Method 3: BandMix)
-            if self.band_mix_enabled:
-                subband_feature = self.band_mixer(subband_feature)
 
             # separator
             sep_output = self.separator(subband_feature.view(batch_size*nch, self.nband, self.feature_dim, -1))  # B, nband, N, T
