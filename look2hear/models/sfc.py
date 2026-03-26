@@ -76,6 +76,11 @@ def build_position_bias(band_widths, n_freq, n_bands, n_heads):
         bias[0, 0, k, right] = (end - 1) - f[right]
         start = end
 
+    # Clamp to [-2.5, 0] so Q*K content scores (~0.5) can compete with the bias.
+    # Without clamping, distant bins get P=-320, completely saturating softmax
+    # and preventing input-adaptive attention from emerging.
+    bias.clamp_(min=-2.5)
+
     encoder_bias = bias.expand(1, n_heads, n_bands, n_freq).clone()
     decoder_bias = encoder_bias.permute(0, 1, 3, 2).contiguous()
     return encoder_bias, decoder_bias

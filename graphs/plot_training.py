@@ -35,11 +35,17 @@ EXPERIMENTS = [
         "jobs": [156483, 157735, 192394],
     },
     {
-        "label": "Regular TIGER (2.5s)",
-        "color": "#2ca02c",
+        "label": "Regular TIGER (3.0s, seed=1338)",
+        "color": "#B37A65",
         "marker": "o",
-        "jobs": [180700, 181055, 183631, 186142],
+        "jobs": [197127, 200641],
     },
+    # {
+    #     "label": "Regular TIGER (2.5s)",
+    #     "color": "#5a3501",
+    #     "marker": "o",
+    #     "jobs": [180700, 181055, 183631, 186142],
+    # },
     # {
     #     "label": "Adaptive-BandMix",
     #     "color": "#d62728",
@@ -52,42 +58,54 @@ EXPERIMENTS = [
     #     "marker": "s",
     #     "jobs": [181058, 181380, 181847, 181896, 181945, 183668, 183757, 183811, 183880, 183943, 184009, 186465],
     # },
+    # {
+    #     "label": "Adaptive Boundaries",
+    #     "color": "#ff7f0e",
+    #     "marker": "^",
+    #     "jobs": [187061, 189857, 189920, 192357],
+    # },
+    # {
+    #     "label": "Adaptive Boundaries (3.0s, seed=1337)",
+    #     "color": "#006400",
+    #     "marker": "v",
+    #     "jobs": [189943, 192358],
+    # },
+    # {
+    #     "label": "AdapTIGER unclamped (seed=1337)",
+    #     "color": "#B0D0E0",
+    #     "marker": "x",
+    #     "jobs": [197124],
+    # },
+    # {
+    #     "label": "AdapTIGER unclamped (seed=1338)",
+    #     "color": "#90B0C0",
+    #     "marker": "x",
+    #     "jobs": [197125],
+    # },
+    # {
+    #     "label": "AdapTIGER unclamped (seed=1339)",
+    #     "color": "#708090",
+    #     "marker": "x",
+    #     "jobs": [197126],
+    # },
     {
-        "label": "Adaptive Boundaries",
-        "color": "#ff7f0e",
-        "marker": "^",
-        "jobs": [187061, 189857, 189920, 192357],
-    },
-    {
-        "label": "Adaptive Boundaries (3.0s, seed=1337)",
-        "color": "#006400",
-        "marker": "v",
-        "jobs": [189943, 192358],
-    },
-    {
-        "label": "AdapTIGER (3.0s, seed=1337)",
+        "label": "AdapTIGER clamped (seed=1337)",
         "color": "#15B4E6",
         "marker": "P",
-        "jobs": [197124],
+        "jobs": [198083, 200637, 202123],
     },
     {
-        "label": "AdapTIGER (3.0s, seed=1338)",
+        "label": "AdapTIGER clamped (seed=1338)",
         "color": "#0E8AB3",
         "marker": "P",
-        "jobs": [197125],
+        "jobs": [198084, 200638, 202093],
     },
     {
-        "label": "AdapTIGER (3.0s, seed=1339)",
+        "label": "AdapTIGER clamped (seed=1339)",
         "color": "#0A6080",
         "marker": "P",
-        "jobs": [197126],
-    },
-    {
-        "label": "Regular TIGER (3.0s, seed=1338)",
-        "color": "#B37A65",
-        "marker": "o",
-        "jobs": [197127],
-    },
+        "jobs": [198085, "200640a", 200640],
+    }
 ]
 
 

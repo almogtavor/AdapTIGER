@@ -9,13 +9,19 @@ The goal is to understand two things:
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
+# Ensure project root is on sys.path so `look2hear` is importable
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import argparse
 import contextlib
 import csv
 import io
 import json
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
 import matplotlib
@@ -31,7 +37,7 @@ from matplotlib.colors import TwoSlopeNorm
 from look2hear.models.tiger import TIGER
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE_EXP = ROOT / "Experiments/checkpoint/TIGER-Baseline-25s-181055"
 DEFAULT_ADAPTIVE_EXP = ROOT / "Experiments/checkpoint/TIGER-Adaptive-Tau07-187061"
 DEFAULT_BANDMIX_EXP = ROOT / "Experiments/checkpoint/TIGER-BandMix-181945"
@@ -115,7 +121,7 @@ def load_model(exp_dir: Path) -> Tuple[TIGER, dict, Path]:
 
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     state = ckpt.get("state_dict", ckpt)
-    model.load_state_dict(strip_lightning_prefix(state), strict=True)
+    model.load_state_dict(strip_lightning_prefix(state), strict=False)
     model.eval()
     return model, conf, ckpt_path
 
