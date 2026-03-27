@@ -38,7 +38,7 @@ EXPERIMENTS = [
         "label": "Regular TIGER (3.0s, seed=1338)",
         "color": "#B37A65",
         "marker": "o",
-        "jobs": [197127, 200641],
+        "jobs": [197127, 200641, 202251, 203384],
     },
     # {
     #     "label": "Regular TIGER (2.5s)",
@@ -89,23 +89,59 @@ EXPERIMENTS = [
     #     "jobs": [197126],
     # },
     {
-        "label": "AdapTIGER clamped (seed=1337)",
+        "label": "AdapTIGER v0 (seed=1337)",
         "color": "#15B4E6",
         "marker": "P",
         "jobs": [198083, 200637, 202123],
     },
     {
-        "label": "AdapTIGER clamped (seed=1338)",
+        "label": "AdapTIGER v0 (seed=1338)",
         "color": "#0E8AB3",
         "marker": "P",
         "jobs": [198084, 200638, 202093],
     },
     {
-        "label": "AdapTIGER clamped (seed=1339)",
+        "label": "AdapTIGER v0 (seed=1339)",
         "color": "#0A6080",
         "marker": "P",
         "jobs": [198085, "200640a", 200640],
-    }
+    },
+    {
+        "label": "AdapTIGER v5 (seed=1337)",
+        "color": "#E6158A",
+        "marker": "D",
+        "jobs": [203008],
+    },
+    {
+        "label": "AdapTIGER v5 (seed=1338)",
+        "color": "#B30E6A",
+        "marker": "D",
+        "jobs": [203009],
+    },
+    {
+        "label": "AdapTIGER v5 (seed=1339)",
+        "color": "#800A4A",
+        "marker": "D",
+        "jobs": [203385],
+    },
+    {
+        "label": "AdapTIGER v6 (seed=1337)",
+        "color": "#2ca02c",
+        "marker": "v",
+        "jobs": [204387],
+    },
+    {
+        "label": "AdapTIGER v6 (seed=1338)",
+        "color": "#1a7a1a",
+        "marker": "v",
+        "jobs": [204388],
+    },
+    {
+        "label": "AdapTIGER v6 (seed=1339)",
+        "color": "#0d5c0d",
+        "marker": "v",
+        "jobs": [204389],
+    },
 ]
 
 

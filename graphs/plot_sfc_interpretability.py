@@ -30,11 +30,11 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 # --- Multi-seed experiment paths ---
 SFC_SEEDS = [
-    {"label": "seed=1337", "ckpt_dir": "TIGER-SFC-3s-198083", "config": "tiger-sfc-3s.yml"},
-    {"label": "seed=1338", "ckpt_dir": "TIGER-SFC-3s-198084", "config": "tiger-sfc-3s-seed1338.yml"},
-    {"label": "seed=1339", "ckpt_dir": "TIGER-SFC-3s-198085", "config": "tiger-sfc-3s-seed1339.yml"},
+    {"label": "seed=1337", "ckpt_dir": "TIGER-SFC-3s-203008", "config": "tiger-sfc-3s.yml"},
+    {"label": "seed=1338", "ckpt_dir": "TIGER-SFC-3s-203009", "config": "tiger-sfc-3s-seed1338.yml"},
+    # {"label": "seed=1339", "ckpt_dir": "TIGER-SFC-3s-203385", "config": "tiger-sfc-3s-seed1339.yml"},  # pending
 ]
-SEED_COLORS = ["#15B4E6", "#0E8AB3", "#0A6080"]
+SEED_COLORS = ["#E6158A", "#B30E6A"]
 
 BASELINE_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-EchoSet-8GPU-157735")
 BASELINE_CONFIG = os.path.join(ROOT, "configs", "tiger-echoset-8gpu.yml")
@@ -116,8 +116,10 @@ def compute_attention_weights(model, audio=None):
         spec_RI = torch.randn(1, 2, enc.n_freq, 100)
 
     B, _, Fr, T = spec_RI.shape
-    x = spec_RI.permute(0, 3, 2, 1).reshape(B * T, Fr, 2)
-    x = enc.input_proj(x)  # (B*T, F, d_inner)
+    # Match encoder forward: (B*T, 2, F) → Conv1d → (B*T, F, d_inner)
+    x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
+    x = enc.input_proj(x)
+    x = x.transpose(1, 2)  # (B*T, F, d_inner)
 
     # Manually compute attention weights
     attn = enc.attn
@@ -127,7 +129,9 @@ def compute_attention_weights(model, audio=None):
 
     # Attention scores with position bias
     scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
-    scores = scores + enc.pos_bias  # (B*T, n_heads, K, F)
+        qk_std = scores.std()
+    bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
+    scores = scores + enc.pos_bias * bias_scale  # (B*T, n_heads, K, F)
     weights = torch.softmax(scores, dim=-1)  # (B*T, n_heads, K, F)
 
     # Average over time frames and heads
@@ -144,14 +148,17 @@ def compute_per_sample_weights(model, test_dir, n_samples=50):
         with torch.no_grad():
             spec_RI = audio_to_spec_RI(model, wav)
             B, _, Fr, T = spec_RI.shape
-            x = spec_RI.permute(0, 3, 2, 1).reshape(B * T, Fr, 2)
+            x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
             x = enc.input_proj(x)
+            x = x.transpose(1, 2)  # (B*T, F, d_inner)
             attn = enc.attn
             queries = enc.queries.unsqueeze(0).expand(B * T, -1, -1)
             q = attn.q_proj(queries).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
             k = attn.k_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
             scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
-            scores = scores + enc.pos_bias
+            qk_std = scores.std()
+            bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
+            scores = scores + enc.pos_bias * bias_scale
             w = torch.softmax(scores, dim=-1).mean(dim=(0, 1))  # (K, F)
             all_weights.append(w.numpy())
     return np.stack(all_weights)

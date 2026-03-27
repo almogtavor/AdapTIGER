@@ -76,10 +76,9 @@ def build_position_bias(band_widths, n_freq, n_bands, n_heads):
         bias[0, 0, k, right] = (end - 1) - f[right]
         start = end
 
-    # Clamp to [-2.5, 0] so Q*K content scores (~0.5) can compete with the bias.
-    # Without clamping, distant bins get P=-320, completely saturating softmax
-    # and preventing input-adaptive attention from emerging.
-    bias.clamp_(min=-2.5)
+    # No clamp — EMA scaling in forward() normalizes P to match QK magnitude.
+    # The raw P values encode relative band structure (center vs edge vs outside),
+    # and the EMA scale factor adjusts the absolute magnitude dynamically.
 
     encoder_bias = bias.expand(1, n_heads, n_bands, n_freq).clone()
     decoder_bias = encoder_bias.permute(0, 1, 3, 2).contiguous()
@@ -102,8 +101,14 @@ class SFCEncoder(nn.Module):
         self.n_bands = n_bands
         self.d_inner = d_inner
 
-        # Project real+imag (2 channels) per freq bin to d_inner
-        self.input_proj = nn.Linear(2, d_inner)
+        # Conv1d feature extractor: creates input-dependent features per freq bin.
+        # Paper uses Conv2D; we use Conv1d along frequency (equivalent per-frame).
+        self.input_proj = nn.Sequential(
+            nn.Conv1d(2, d_inner, kernel_size=3, padding=1),
+            nn.GELU(),
+            nn.Conv1d(d_inner, d_inner, kernel_size=3, padding=1),
+            nn.GroupNorm(1, d_inner),  # normalize features so QK scores stay bounded
+        )
         # Cross-attention: 67 queries attend to 321 frequency keys/values
         self.attn = LightCrossAttention(d_inner, n_heads)
         # Learnable band queries
@@ -111,11 +116,12 @@ class SFCEncoder(nn.Module):
         # Project from d_inner to separator feature dim
         self.output_proj = nn.Linear(d_inner, d_model)
 
-        # Position bias: learnable, encodes band structure (SFC paper default E10)
+        # Position bias: learnable, scaled at runtime to match QK magnitude via EMA.
+        # No arbitrary clamp — instead we normalize P to have similar std to QK scores,
+        # so neither dominates regardless of d_inner or training stage.
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
-        # Fixed slope γ=1 (SFC paper: γ fixed at 1, P learnable)
-        self.register_buffer('slope', torch.ones(1, n_heads, 1, 1))
+        self.register_buffer('_qk_ema', torch.tensor(0.1))
 
     def forward(self, spec_RI):
         """
@@ -125,12 +131,22 @@ class SFCEncoder(nn.Module):
             features: (B, K, d_model, T)
         """
         B, _, F, T = spec_RI.shape
-        # (B, 2, F, T) → (B, T, F, 2) → (B*T, F, 2)
-        x = spec_RI.permute(0, 3, 2, 1).reshape(B * T, F, 2)
-        # Project to d_inner: (B*T, F, d_inner)
+        # (B, 2, F, T) → (B*T, 2, F) for Conv1d along frequency
+        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, F)
+        # Conv1d feature extraction: (B*T, 2, F) → (B*T, d_inner, F)
         x = self.input_proj(x)
+        # (B*T, d_inner, F) → (B*T, F, d_inner)
+        x = x.transpose(1, 2)
+        # Estimate QK magnitude and scale bias to match (no grad, cheap sample)
+        with torch.no_grad():
+            q_s = self.attn.q_proj(self.queries.unsqueeze(0))
+            k_s = self.attn.k_proj(x[:1])
+            qk_std = (q_s @ k_s.transpose(-1, -2)).std() / (self.attn.d_head ** 0.5)
+            if self.training:
+                self._qk_ema.lerp_(qk_std, 0.01)
+        bias_scale = self._qk_ema / (self.pos_bias.detach().std() + 1e-6)
         # Cross-attention: (B*T, K, d_inner)
-        out = self.attn(x, self.queries, self.slope * self.pos_bias)
+        out = self.attn(x, self.queries, self.pos_bias * bias_scale)
         # Project to d_model: (B*T, K, d_model)
         out = self.output_proj(out)
         # Reshape to separator format: (B, K, d_model, T)
@@ -163,11 +179,10 @@ class SFCDecoder(nn.Module):
         # Project to mask: 4 = 2 (mag/gate sigmoid) × 2 (real/imag)
         self.output_proj = nn.Linear(d_inner, num_sources * 4)
 
-        # Position bias: learnable, transposed from encoder's (SFC paper default E10)
+        # Position bias: learnable, scaled via EMA to match QK magnitude.
         _, dec_bias = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(dec_bias)
-        # Fixed slope γ=1 (SFC paper: γ fixed at 1, P learnable)
-        self.register_buffer('slope', torch.ones(1, n_heads, 1, 1))
+        self.register_buffer('_qk_ema', torch.tensor(0.1))
 
     def forward(self, sep_output):
         """
@@ -182,8 +197,16 @@ class SFCDecoder(nn.Module):
         x = sep_output.permute(0, 3, 1, 2).reshape(B * T, K, D)
         # Project to d_inner: (B*T, K, d_inner)
         x = self.input_proj(x)
+        # Scale bias to match QK magnitude via EMA
+        with torch.no_grad():
+            q_s = self.attn.q_proj(self.queries.unsqueeze(0))
+            k_s = self.attn.k_proj(x[:1])
+            qk_std = (q_s @ k_s.transpose(-1, -2)).std() / (self.attn.d_head ** 0.5)
+            if self.training:
+                self._qk_ema.lerp_(qk_std, 0.01)
+        bias_scale = self._qk_ema / (self.pos_bias.detach().std() + 1e-6)
         # Cross-attention: (B*T, F, d_inner)
-        out = self.attn(x, self.queries, self.slope * self.pos_bias)
+        out = self.attn(x, self.queries, self.pos_bias * bias_scale)
         # Project to masks: (B*T, F, num_sources*4)
         out = self.output_proj(out)
         # Reshape: (B, T, F, num_sources*4) → (B, num_sources*4, F, T)
