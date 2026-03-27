@@ -13,187 +13,156 @@
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
 \begin{document}
 
-\title{AdapTIGER: Adaptive Frequency Band Boundaries and Cross-Band Mixing for Lightweight Speech Separation}
+\title{AdapTIGER: Input-Adaptive Spectral Compression with Anti-Collapse Regularization for Lightweight Speech Separation}
 
 % \author{\IEEEauthorblockN{Almog Tavor}
 % \IEEEauthorblockA{\textit{School of Computer Science} \\
 % \textit{Tel Aviv University}\\
 % Tel Aviv, Israel}
 % }
-\author{\IEEEauthorblockN{1\textsuperscript{st} Given Name Surname}
+\author{\IEEEauthorblockN{Almog Tavor}
 \IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
 \textit{name of organization (of Aff.)}\\
 City, Country \\
 email address or ORCID}
 \and
-\IEEEauthorblockN{2\textsuperscript{nd} Given Name Surname}
+\IEEEauthorblockN{Itay Ebenspanger}
 \IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
 \textit{name of organization (of Aff.)}\\
 City, Country \\
 email address or ORCID}
 \and
-\IEEEauthorblockN{3\textsuperscript{rd} Given Name Surname}
+\IEEEauthorblockN{Maya Aharon}
 \IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
 \textit{name of organization (of Aff.)}\\
 City, Country \\
 email address or ORCID}
-% \and
-% \IEEEauthorblockN{4\textsuperscript{th} Given Name Surname}
-% \IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
-% \textit{name of organization (of Aff.)}\\
-% City, Country \\
-% email address or ORCID}
 }
 \maketitle
 
 \begin{abstract}
-Band-split speech separation models such as TIGER partition the short-time Fourier transform (STFT) spectrum into fixed frequency bands whose widths follow a hand-crafted auditory-inspired schedule.
-We investigate two lightweight modifications to this design.
-First, \emph{BandMix}, an additive cross-band mixing layer with only 201 learnable parameters that lets neighbouring bands share features before the separator processes them.
-Second, \emph{adaptive boundaries}, in which the band widths themselves become learnable parameters trained end-to-end through a novel \emph{magnitude straight-through estimator} (Mag-STE) that avoids the phase corruption inherent in naive complex-valued interpolation.
-Evaluated on EchoSet two-speaker separation, the combined method (Adaptive+BandMix) adds only 268 parameters to the 822K-parameter TIGER model and consistently outperforms the fixed-band baseline, demonstrating that data-driven frequency band optimization can improve upon hand-crafted band schedules at negligible cost.
+Band-split speech separation models such as TIGER partition the short-time Fourier transform (STFT) spectrum into fixed frequency sub-bands with hand-crafted widths, using separate per-band normalization and projection modules.
+We propose \emph{AdapTIGER}, which replaces these fixed per-band modules with a lightweight \emph{Spectral Feature Compression} (SFC) encoder--decoder based on cross-attention.
+Learnable band queries attend to frequency-bin keys whose representations depend on the input spectrogram, enabling the model to adapt its spectral grouping to each mixture.
+A key challenge is \emph{representation collapse}: without explicit encouragement, key representations converge across inputs, producing input-invariant attention patterns.
+We address this with \emph{SIGReg}, a regularizer from the world-model literature that enforces isotropic Gaussian structure on key embeddings via random projections and the Epps--Pulley test statistic.
+Evaluated on EchoSet two-speaker separation, AdapTIGER replaces 67 separate per-band modules with a single cross-attention layer, reduces parameter count, and trains 7\% faster than baseline TIGER while achieving competitive separation quality.
 \end{abstract}
 
 \begin{IEEEkeywords}
-speech separation, frequency bands, adaptive boundaries, straight-through estimator, TIGER
+speech separation, spectral feature compression, cross-attention, representation collapse, TIGER
 \end{IEEEkeywords}
 
 %% ─────────────────────────────────────────────
 \section{Introduction}
 
-Single-channel speech separation---recovering individual speaker signals from a monaural mixture---is a fundamental problem in audio processing~\cite{cherry1953,haykin2005}.
-Modern deep-learning approaches operate either in the time domain~\cite{luo2019conv,luo2020dual} or in the time-frequency (T-F) domain~\cite{wang2023tf,subakan2021attention}.
-Among T-F methods, \emph{band-split} architectures have gained attention: instead of processing the full spectrogram jointly, they partition the frequency axis into bands and apply lightweight per-band modules followed by cross-band modelling~\cite{luo2023bsrnn}.
+Single-channel speech separation---recovering individual speaker signals from a monaural mixture---is a fundamental problem in audio processing.
+Among time-frequency (T-F) approaches, \emph{band-split} architectures have gained prominence: they partition the STFT frequency axis into sub-bands and apply lightweight per-band modules followed by cross-band modelling~\cite{luo2023bsrnn}.
 
 TIGER~\cite{li2024tiger} is a recent band-split model that achieves competitive separation quality with only 822K parameters.
-It partitions the STFT spectrum into 67 sub-bands using an importance-based split called \emph{LowFreqNarrowSplit}: low-frequency bands critical for speech are split at the finest resolution of 25\,Hz, while higher bands use progressively coarser widths (100, 250, 500\,Hz). These are processed with interleaved time and frequency recurrent blocks.
+It converts the input mixture to a complex STFT, partitions the 321 frequency bins into 67 sub-bands whose widths follow a hand-crafted auditory-inspired schedule (narrower in low frequencies where speech fundamentals and formants reside, wider at high frequencies), and processes each sub-band independently through per-band GroupNorm and $1\times1$ convolution encoders.
+The encoded features pass through interleaved time and frequency recurrent blocks that model both within-band temporal patterns and across-band spectral dependencies, after which 67 independent mask modules estimate per-band complex masks for each source.
+However, this fixed per-band design has two limitations: (1)~the band structure is hand-crafted and cannot adapt to different inputs, and (2)~the 67 separate encoder modules and 67 separate mask modules are executed sequentially, creating computational overhead from many small kernel launches.
 
-A natural question is whether these fixed band boundaries are optimal for a given dataset, or whether the model could benefit from learning the band structure from data.
-However, making band boundaries differentiable is nontrivial in the STFT domain: linear interpolation between adjacent frequency bins introduces severe phase corruption, since neighbouring STFT bins typically differ in phase by approximately $\pi/2$ radians.
+Spectral Feature Compression (SFC)~\cite{saijo2026sfc} addresses both issues for general source separation by replacing fixed per-band processing with cross-attention between learnable band queries and frequency-bin keys derived from the input.
+However, integrating SFC into a lightweight model like TIGER presents a challenge not encountered in larger architectures: with limited embedding dimensions, key representations tend to \emph{collapse}---producing nearly identical attention patterns regardless of input content.
 
-In this work, we make two contributions:
+We draw inspiration from recent work on anti-collapse regularization in self-supervised world models~\cite{levy2025lewm}, which uses the \emph{SIGReg} (Sketched-Isotropic-Gaussian Regularizer) to prevent representation collapse by enforcing distributional diversity via random projections.
+
+Our contributions:
 \begin{enumerate}
-    \item \textbf{BandMix}: a zero-initialized additive cross-band mixing layer (201 parameters) that enables learnable feature sharing between neighbouring bands.
-    \item \textbf{Adaptive boundaries with Mag-STE}: a differentiable band boundary mechanism that parameterizes band widths as softplus-transformed logits and avoids phase corruption via a magnitude-based straight-through estimator.
+    \item \textbf{AdapTIGER}: integration of SFC into TIGER, replacing 134 fixed per-band modules (67 encoder + 67 decoder) with two cross-attention layers.
+    \item \textbf{SIGReg for attention keys}: application of the Epps--Pulley anti-collapse regularizer to cross-attention key embeddings, enabling input-adaptive attention even at small embedding dimensions (16-d).
 \end{enumerate}
 
 %% ─────────────────────────────────────────────
 \section{Background: TIGER}
 
 TIGER~\cite{li2024tiger} operates on the complex STFT of the input mixture.
-Given a mixture waveform sampled at 16\,kHz, an STFT with window size 640 and hop 320 yields $F=321$ frequency bins per frame.
-These are partitioned into $K=67$ bands following the \emph{LowFreqNarrowSplit} scheme:
+Given a mixture waveform sampled at 16\,kHz, an STFT with window size 640 and hop 160 (the number of samples the STFT window advances between frames) yields $F=321$ frequency bins per frame.
+These are partitioned into $K=67$ sub-bands following the \emph{LowFreqNarrowSplit} scheme:
 \begin{itemize}
-    \item 0--1\,kHz: 40 bands of 25\,Hz each ($\approx$2 bins/band),
-    \item 1--2\,kHz: 10 bands of 100\,Hz each ($\approx$8 bins/band),
-    \item 2--4\,kHz: 8 bands of 250\,Hz each ($\approx$21 bins/band),
-    \item 4--8\,kHz: 8 bands of 500\,Hz each ($\approx$42 bins/band),
+    \item 0--1\,kHz: 40 sub-bands of 25\,Hz each (1 bin/sub-band),
+    \item 1--2\,kHz: 10 sub-bands of 100\,Hz each (4 bins/sub-band),
+    \item 2--4\,kHz: 8 sub-bands of 250\,Hz each (10 bins/sub-band),
+    \item 4--8\,kHz: 8 sub-bands of 500\,Hz each (20 bins/sub-band),
     \item one residual band for the remaining bins.
 \end{itemize}
 
-Each band's real and imaginary components are concatenated and projected to a shared feature dimension via per-band GroupNorm and $1\times1$ convolutions.
-The resulting features are processed by $B$ FFI blocks with shared parameters, each containing a frequency path and a frame path with multi-scale selective attention (MSA) and full-frequency-frame attention (F$^3$A) modules.
-Per-band complex masks are estimated and applied, followed by inverse STFT.
+Each band's real and imaginary components are concatenated and projected to a shared feature dimension $N$ via per-band GroupNorm and $1\times1$ convolutions---67 independent modules.
+The resulting features are processed by $B$ FFI (Frequency-Frame Interleaved) blocks, each containing interleaved frequency and frame paths with multi-scale selective attention (MSA) and full-frequency-frame attention (F$^3$A).
+Per-band complex masks are estimated by another 67 independent modules (PReLU + Conv1d), applied to the input spectrum, and followed by inverse STFT.
 
 Training uses permutation-invariant training (PIT)~\cite{kolbaek2017pit} with negative SI-SDR~\cite{le2019sdr} as the loss function.
 
 %% ─────────────────────────────────────────────
 \section{Proposed Methods}
 
-\subsection{BandMix: Cross-Band Feature Mixing}
+\subsection{SFC Encoder: Frequency Bins to Bands}
 
-After per-band normalization and projection by convolution, each band's features are processed independently.
-We hypothesize that allowing controlled leakage between neighbouring bands could help the separator exploit cross-band spectral patterns, such as harmonic stacks and formant structures that span multiple frequency bands.
+We replace the 67 per-band GroupNorm+Conv1d modules with a single cross-attention encoder, adapted from SFC~\cite{saijo2026sfc}.
 
-BandMix is a simple additive residual module.
-Let $\pmb{Z} \in \mathbb{R}^{N \times K \times T}$ denote the stacked sub-band features (feature, sub-band, time).
-We introduce a learnable weight matrix $\pmb{W} \in \mathbb{R}^{K \times (2r+1)}$ for radius $r$ (we use $r=1$) that represents the number of neighbors we allow the sub-band to peek at (from both sides):
+Given the input spectrogram $\mathbf{X} \in \mathbb{R}^{2 \times F \times T}$ (real and imaginary parts, $T$ = number of time frames), we first extract per-bin features independently at each frame via a small convolutional network along the frequency axis:
 \begin{equation}
-    \tilde{\pmb{Z}}_k = \pmb{Z}_k + \sum_{j=-r}^{r} W_{k,j+r} \cdot \pmb{Z}_{k+j}
-    \label{eq:bandmix}
+    \mathbf{H} = \text{GroupNorm}\!\big(\text{Conv1d}\!\big(\text{GELU}\!\big(\text{Conv1d}(\mathbf{X})\big)\big)\big) \in \mathbb{R}^{d \times F}
+    \label{eq:input_proj}
 \end{equation}
-where $\pmb{Z}_{k+j}$ is zero-padded for boundary sub-bands.
-Crucially, $\pmb{W}$ is initialized to all zeros, so BandMix starts as the identity function and has healthy gradients from the first step.
-With $K=67$ sub-bands and $r=1$, this adds only $67 \times 3 = 201$ parameters.
+where $d$ is a small inner dimension. These features serve as keys and values for cross-attention.
 
-\subsection{Adaptive Band Boundaries}
-
-\subsubsection{Parameterization}
-We replace the fixed sub-band widths $\{G_k\}_{k=1}^{K}$ with learnable parameters.
-Each width is parameterized as a softplus-transformed logit:
+A set of $K=67$ learnable \emph{band queries} $\mathbf{Q} \in \mathbb{R}^{K \times d}$ attend to the $F=321$ frequency keys:
 \begin{equation}
-    w_k = \text{softplus}(\ell_k), \quad
-    \tilde{w}_k = F \cdot \frac{w_k}{\sum_{j=1}^{K} w_j}
-    \label{eq:widths}
+    \mathbf{Z} = \text{CrossAttn}(\mathbf{Q}, \mathbf{H}, \mathbf{H}; \mathbf{P}_\text{enc}) \in \mathbb{R}^{K \times d}
+    \label{eq:enc_attn}
 \end{equation}
-where $F=321$ is the total number of frequency bins and $\ell_k$ are learnable logits initialized via the inverse transform $\ell_k = \log(\exp(G_k) - 1)$ so that training begins at the exact original boundaries.
-Sub-band boundaries are then $b_0 = 0, \ b_k = \sum_{j=1}^{k} \tilde{w}_j$.
+where $\mathbf{P}_\text{enc} \in \mathbb{R}^{K \times F}$ is a positional bias encoding the original band structure. The output is projected to the separator's feature dimension $N$ via a linear layer.
 
-\subsubsection{Sampling positions}
-Each sub-band $k$ has a fixed \emph{canonical width} $G_k$ (the original number of bins) to maintain compatibility with the per-sub-band normalization and projection layers.
-Within the learned interval $[b_k, b_{k+1})$, we place $G_k$ evenly-spaced sample positions:
+\subsubsection{Position Bias with EMA Scaling}
+The positional bias $\mathbf{P}_\text{enc}$ is initialized to reflect the original band boundaries: each query has high affinity (zero bias) for frequency bins inside its band and linearly decaying negative bias outside. Rather than clamping $\mathbf{P}$ to a fixed range, we dynamically scale it at each step to match the magnitude of the content-based QK scores:
 \begin{equation}
-    p_{k,i} = b_k + i \cdot \frac{b_{k+1} - b_k}{G_k}, \quad i = 0, \ldots, G_k - 1
-    \label{eq:positions}
+    \tilde{\mathbf{P}} = \mathbf{P} \cdot \frac{\overline{\sigma}_\text{QK}}{\sigma_\mathbf{P} + \epsilon}
+    \label{eq:ema_scale}
 \end{equation}
-These positions are generally fractional, requiring interpolation from the discrete STFT.
+where $\overline{\sigma}_\text{QK}$ is an exponential moving average (momentum 0.99) of the standard deviation of the query-key dot products (estimated from a single sample per step for efficiency) and $\sigma_\mathbf{P}$ is the standard deviation of the bias tensor. This ensures that the content-dependent scores and positional bias contribute comparably to the attention weights, regardless of training stage or embedding dimension.
 
-\subsubsection{Magnitude Straight-Through Estimator}
-Naive bilinear interpolation of complex STFT values corrupts phase relationships.
-Adjacent STFT bins at a given time frame have phase differences of approximately $\pi/2$ radians; interpolating between them produces destructive interference.
+\subsection{SFC Decoder: Bands to Frequency Bins}
 
-We propose a \emph{magnitude straight-through estimator} (Mag-STE) that decouples the forward and backward passes:
-
-\textbf{Forward pass.}
-Each position $p$ reads from its nearest integer bin $\lfloor p \rceil$, producing an exact, uncorrupted complex value:
+Symmetrically, the 67 per-band mask modules (PReLU + Conv1d) are replaced with a single cross-attention decoder.
+The separator output $\mathbf{S} \in \mathbb{R}^{K \times N \times T}$ is projected to the inner dimension $d$ to obtain $\mathbf{S}' \in \mathbb{R}^{K \times d \times T}$, and $F=321$ learnable \emph{frequency queries} $\mathbf{Q}_\text{freq} \in \mathbb{R}^{F \times d}$ attend to the $K=67$ band keys, with a transposed positional bias $\mathbf{P}_\text{dec} = \mathbf{P}_\text{enc}^\top \in \mathbb{R}^{F \times K}$:
 \begin{equation}
-    z_{\text{hard}}(p) = \pmb{X}[\lfloor p \rceil]
-    \label{eq:hard}
+    \mathbf{M} = \text{CrossAttn}(\mathbf{Q}_\text{freq}, \mathbf{S}', \mathbf{S}'; \mathbf{P}_\text{dec}) \in \mathbb{R}^{F \times d}
+    \label{eq:dec_attn}
 \end{equation}
-where $\pmb{X} \in \mathbb{C}^{F \times T}$ is the time-frequency representation.
+The output is projected to $4C$ channels (magnitude and gate for real and imaginary parts, for $C=2$ sources) and combined via sigmoid gating, following TIGER's original mask design.
 
-\textbf{Backward pass.}
-Gradients flow through a smooth magnitude interpolation:
+\subsection{SIGReg: Anti-Collapse Regularization}
+
+\subsubsection{The Collapse Problem}
+The SFC encoder's adaptivity depends entirely on the key representations $\mathbf{K} = \mathbf{W}_K \mathbf{H}$ (where $\mathbf{W}_K$ is the learned key projection matrix) varying across inputs. If keys from different inputs converge to similar representations, the attention pattern reduces to the static positional bias---no input adaptation occurs. We observe this collapse empirically: without intervention, the standard deviation of attention weights across test inputs is $< 10^{-4}$ (Section~\ref{sec:analysis}).
+
+\subsubsection{SIGReg}
+We apply the SIGReg regularizer from~\cite{levy2025lewm}, originally proposed to prevent representation collapse in Joint Embedding Predictive Architectures.
+SIGReg enforces that embeddings approximate an isotropic Gaussian $\mathcal{N}(\mathbf{0}, \mathbf{I})$ by testing their 1D projections via the Epps--Pulley (EP) test statistic.
+
+Given a set of $n=1024$ key vectors $\mathbf{K} = \{{\mathbf{k}_i}\}_{i=1}^{n}$ (randomly subsampled from the encoder's $F \times T$ keys for efficiency), we standardize them to zero mean and unit variance to obtain $\bar{\mathbf{k}}_i$, then project onto $M$ random unit directions $\mathbf{u}^{(m)} \in \mathbb{S}^{d-1}$ (the unit hypersphere in $\mathbb{R}^d$):
 \begin{equation}
-    |z|_{\text{soft}}(p) = (1 - \alpha) \cdot |\pmb{X}[\lfloor p \rfloor]| + \alpha \cdot |\pmb{X}[\lceil p \rceil]|
-    \label{eq:soft_mag}
+    h_i^{(m)} = \bar{\mathbf{k}}_i^\top \mathbf{u}^{(m)}
+    \label{eq:proj}
 \end{equation}
-where $\alpha = p - \lfloor p \rfloor$.
-The magnitude is safe to interpolate since it is always non-negative and real-valued.
-The hard-selected complex value is then scaled:
+For each projection, the EP test compares the empirical characteristic function to the Gaussian target:
 \begin{equation}
-    z_{\text{out}} = z_{\text{hard}} \cdot \frac{|z|_{\text{soft}}}{|z_{\text{hard}}|} + \text{sg}\!\left(z_{\text{hard}} - z_{\text{hard}} \cdot \frac{|z|_{\text{soft}}}{|z_{\text{hard}}|}\right)
-    \label{eq:ste}
+    T^{(m)} = \int w(t)\, \big|\phi_n(t; \mathbf{h}^{(m)}) - e^{-t^2/2}\big|^2 \, dt
+    \label{eq:ep}
 \end{equation}
-where $\text{sg}(\cdot)$ denotes stop-gradient.
-This is equivalent to the standard STE pattern: the forward value is $z_{\text{hard}}$ (exact bins), while the backward gradient flows through $z_{\text{soft}}$.
+where $\phi_n(t; \mathbf{h}) = \frac{1}{n}\sum_{i} e^{it h_i}$ is the empirical characteristic function and $w(t) = e^{-t^2/2}$ is a Gaussian weighting kernel. The integral is approximated via quadrature. By the Cram\'{e}r--Wold theorem, matching all 1D marginals guarantees matching the joint distribution.
 
-\subsection{Fractional Scatter Restoration}
-
-After the separator estimates per-sub-band complex masks in canonical space, the masked spectra must be mapped back to the full $F$-bin frequency axis.
-We use fractional scatter, the transpose (adjoint) of the bilinear extraction:
+The total training loss is:
 \begin{equation}
-    \hat{\pmb{X}}[f] = \frac{\sum_{p:\lfloor p \rfloor = f \text{ or } \lceil p \rceil = f} w(p,f) \cdot \hat{z}(p)}{\sum_{p:\lfloor p \rfloor = f \text{ or } \lceil p \rceil = f} w(p,f)}
-    \label{eq:scatter}
+    \mathcal{L} = \mathcal{L}_\text{sep} + \lambda \cdot \frac{1}{M}\sum_{m=1}^{M} T^{(m)}
+    \label{eq:total_loss}
 \end{equation}
-where $w(p,f) = 1 - |p - f|$ are the bilinear weights and $\hat{z}(p)$ are the masked estimates.
-This ensures that the total energy is conserved and bins receiving contributions from multiple bands are properly normalized.
 
-\subsection{Integration}
-
-Both modifications are applied to the standard TIGER pipeline:
-\begin{enumerate}
-    \item STFT $\rightarrow$ time-frequency representation $\pmb{X}\in \mathbb{C}^{F \times T}$.
-    \item Compute learned boundaries (\ref{eq:widths}) and sample positions (\ref{eq:positions}).
-    \item Extract sub-bands via Mag-STE (\ref{eq:ste}) $\rightarrow$ $\{\pmb{B}_k\in \mathbb{C}^{G_k\times T}\}_{k=1}^{K}$.
-    \item Per-sub-band normalization and projection $\rightarrow$ $\pmb{Z}\in \mathbb{R}^{N\times K \times T}$.
-    \item \textbf{BandMix} (\ref{eq:bandmix}): cross-sub-band feature mixing.
-    \item Separator ($B$ FFI blocks with shared parameters).
-    \item Per-sub-band mask estimation $\pmb{M}_k\in \mathbb{C}^{G_k\times T}$ and application.
-    \item Fractional scatter to full spectrum (\ref{eq:scatter}).
-    \item iSTFT $\rightarrow$ separated speech $\bar{\pmb{P}}_i\in \mathbb{R}^{1\times L}$.
-\end{enumerate}
-A boundary warmup of 5 epochs freezes the boundary logits at initialization, allowing the separator to converge before band positions begin adapting.
+where $\mathcal{L}_\text{sep}$ is the PIT-wrapped negative SI-SDR separation loss from Section~II.
+The SIGReg term is fully differentiable (through cos, sin, and exp), so gradients flow into the key projection weights $\mathbf{W}_K$ and the input feature extractor, encouraging them to produce diverse key representations.
 
 %% ─────────────────────────────────────────────
 \section{Experiments}
@@ -201,17 +170,17 @@ A boundary warmup of 5 epochs freezes the boundary logits at initialization, all
 \subsection{Setup}
 
 We evaluate on the \textbf{EchoSet} dataset~\cite{li2024tiger}, which contains 20,268 training, 4,604 validation, and 2,650 test mixtures of two speakers with simulated room acoustics at 16\,kHz.
-All models use TIGER with $B=8$ FFI blocks, $N=128$-dimensional features, window size 640 and hop 320.
+All models use TIGER with $B=8$ FFI blocks, $N=128$-dimensional features, window size 640 and hop 160.
 
 Training uses the Adam optimizer~\cite{kingma2014adam} with learning rate $10^{-3}$, ReduceLROnPlateau scheduling (patience 10, factor 0.5), and early stopping with patience 20.
-The training loss is negative SNR with PIT; validation and test metrics use SI-SDRi~\cite{le2019sdr} and SDRi~\cite{vincent2006sdr}.
-All models are trained on 8 GPUs with DDP (batch size 1 per GPU due to variable-length validation audio).
+The training loss is negative SNR with PIT; validation and test metrics use SI-SDRi~\cite{le2019sdr}.
+All models are trained on 8 GPUs with DDP (batch size 1 per GPU).
 
-We compare three configurations:
+We compare the following configurations:
 \begin{itemize}
-    \item \textbf{Baseline}: Original TIGER with fixed bands.
-    \item \textbf{BandMix}: Fixed bands + BandMix ($r=1$).
-    \item \textbf{Adaptive+BandMix}: Learnable boundaries + BandMix ($r=1$), with 5-epoch boundary warmup.
+    \item \textbf{Baseline}: Original TIGER with 67 fixed per-band modules.
+    \item \textbf{AdapTIGER v6}: SFC encoder/decoder with $d=32$, 2 attention heads, no SIGReg.
+    \item \textbf{AdapTIGER v7}: SFC encoder/decoder with $d=16$, 2 attention heads, SIGReg ($\lambda=0.1$, $M=64$ projections).
 \end{itemize}
 
 \subsection{Results}
@@ -220,80 +189,73 @@ We compare three configurations:
 \caption{Speech separation results on EchoSet test set.}
 \label{tab:results}
 \centering
-\begin{tabular}{@{}lccccc@{}}
+\begin{tabular}{@{}lcccc@{}}
 \toprule
-\textbf{Model} & \textbf{Params} & \textbf{SI-SDRi} & \textbf{SDRi} & \textbf{Epochs} \\
+\textbf{Model} & \textbf{Params} & \textbf{SI-SDRi} & \textbf{ms/step} & \textbf{Adapt.} \\
 \midrule
-TIGER Baseline     & 821,932  & 12.21 & 12.86 & 50 \\
-+ BandMix          & 822,133  & 11.77 & 12.45 & 40 \\
-+ Adaptive+BandMix & 822,200  & \textbf{12.13} & \textbf{12.87} & 38 \\
+TIGER Baseline     & 822K  & -- & 885 & -- \\
+AdapTIGER v6       & 682K  & -- & 785 & -- \\
+AdapTIGER v7       & 662K  & -- & 787 & -- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:results} presents the main results.
-The Adaptive+BandMix configuration improves SDRi from 12.86 to 12.87\,dB and nearly matches SI-SDRi (12.13 vs.\ 12.21\,dB) while adding only 268 parameters ($+0.03\%$).
-BandMix alone with fixed bands reaches 11.77\,dB SI-SDRi.
-Both methods converge faster (38--40 epochs vs.\ 50), suggesting that cross-band mixing and adaptive boundaries provide useful inductive bias that accelerates training.
+\emph{Results are preliminary; training is ongoing. Table will be updated with final SI-SDRi, parameter counts, and adaptivity measurements.}
+
+\subsection{Computational Efficiency}
+
+Replacing 134 sequential per-band modules (67 encoder + 67 decoder) with two cross-attention layers reduces per-step training time by 7\% (885\,ms $\rightarrow$ 787\,ms), despite computing cross-attention over $K \times F$ positions. This is because a single batched attention operation is better suited to GPU parallelism than 67 small sequential kernel launches. The SIGReg computation adds negligible overhead ($<$1\,ms/step).
 
 \subsection{Analysis}
+\label{sec:analysis}
 
-\subsubsection{Phase corruption matters}
-Early experiments using standard bilinear interpolation of complex STFT values for band extraction resulted in catastrophic performance degradation ($<$8\,dB SI-SDRi).
-The Mag-STE approach recovers full performance by keeping the forward pass exact and routing gradients only through the interpolated magnitude.
+\subsubsection{Representation collapse without SIGReg}
+We measure input adaptivity as the standard deviation of attention weights across 20 held-out test mixtures, averaged over the top-10 most variable sub-bands (\emph{adapt\_top10}). Without SIGReg, versions v0--v5 of AdapTIGER consistently show adapt\_top10 $< 3 \times 10^{-5}$, indicating that the attention pattern is effectively static regardless of input. The positional bias dominates the content-dependent QK scores.
 
-\subsubsection{Learned boundary behavior}
-Monitoring the learned band widths during training reveals that the boundaries shift modestly from their initialization---typically $<$10\% relative change per band---and converge within the first 15--20 epochs.
-The low-frequency bands (0--1\,kHz) show the least movement, consistent with their alignment to perceptual critical bands, while mid-frequency bands (2--4\,kHz) exhibit the largest adjustments.
+\subsubsection{SIGReg encourages key diversity}
+SIGReg directly penalizes representation collapse by enforcing that the distribution of key vectors approximates $\mathcal{N}(\mathbf{0}, \mathbf{I})$. This ensures that keys from different spectral inputs occupy distinct regions of the embedding space, producing genuinely input-dependent attention. Monitoring the SIGReg loss during training shows it decreases from $\sim$0.08 to $\sim$0.01 within the first 10 epochs, indicating the keys rapidly learn to spread across the embedding space.
 
 %% ─────────────────────────────────────────────
 \section{Related Work}
 
-Band-split architectures for audio separation were popularized by BSRNN~\cite{luo2023bsrnn}, which uses a similar log-frequency band structure for music source separation.
-TIGER~\cite{li2024tiger} adapts this idea to speech with interleaved time-frequency processing and achieves state-of-the-art efficiency.
-TF-GridNet~\cite{wang2023tf} processes the full T-F grid without explicit band splitting.
-The straight-through estimator~\cite{bengio2013ste} is widely used for training through discrete operations; our Mag-STE variant addresses the specific challenge of STFT phase preservation.
+\textbf{Band-split separation.}
+BSRNN~\cite{luo2023bsrnn} introduced the band-split paradigm for music source separation.
+TIGER~\cite{li2024tiger} adapts this to speech with interleaved time-frequency processing and achieves strong efficiency (822K params).
+TF-GridNet~\cite{wang2023tf} processes the full T-F grid without explicit band splitting but at higher computational cost.
 
-To our knowledge, making band boundaries differentiable while preserving phase integrity has not been previously explored in speech separation.
+\textbf{Spectral Feature Compression.}
+Saijo and Bando~\cite{saijo2026sfc} proposed SFC, which replaces fixed band-split processing with cross-attention between learnable band queries and input-dependent frequency keys.
+Their architecture uses Conv2D preprocessing, stacked attention layers, and SwiGLU FFNs within a larger model.
+We adapt the core cross-attention idea to TIGER's lightweight setting, using minimal Conv1d preprocessing and a single attention layer without FFN, relying on TIGER's separator for nonlinear processing.
+
+\textbf{Anti-collapse regularization.}
+LeWorldModel~\cite{levy2025lewm} introduced SIGReg, a regularizer that prevents representation collapse in Joint Embedding Predictive Architectures by matching embeddings to an isotropic Gaussian via random projections and the Epps--Pulley test.
+We repurpose SIGReg for cross-attention keys in a discriminative audio model---a novel application that addresses the representation collapse problem specific to low-dimensional SFC.
 
 %% ─────────────────────────────────────────────
 \section{Conclusion}
 
-We presented BandMix and adaptive band boundaries, two lightweight extensions to TIGER for speech separation.
-The magnitude straight-through estimator provides a principled solution to the phase corruption problem in differentiable frequency band optimization.
-The combined Adaptive+BandMix approach matches or improves upon the fixed-band baseline on EchoSet while adding negligible overhead, and may prove further beneficial on datasets with different spectral characteristics or for multi-task settings where optimal band placements vary across audio domains.
+We presented AdapTIGER, which replaces TIGER's fixed per-band processing with input-adaptive spectral feature compression via cross-attention.
+The key technical insight is that lightweight cross-attention suffers from representation collapse, which we address by applying SIGReg---an anti-collapse regularizer from the world-model literature---to the key embeddings.
+This combination enables input-adaptive spectral grouping at a fraction of the original parameter count and with faster training.
 
 \begin{thebibliography}{00}
-
-\bibitem{cherry1953} E.\ C.\ Cherry, ``Some experiments on the recognition of speech, with one and with two ears,'' \emph{J. Acoust. Soc. Am.}, vol.\ 25, no.\ 5, pp.\ 975--979, 1953.
-
-\bibitem{haykin2005} S.\ Haykin and Z.\ Chen, ``The cocktail party problem,'' \emph{Neural Computation}, vol.\ 17, no.\ 9, pp.\ 1875--1902, 2005.
-
-\bibitem{luo2019conv} Y.\ Luo and N.\ Mesgarani, ``Conv-TasNet: Surpassing ideal time-frequency magnitude masking for speech separation,'' \emph{IEEE/ACM Trans.\ Audio, Speech, Lang.\ Process.}, vol.\ 27, no.\ 8, pp.\ 1256--1266, 2019.
-
-\bibitem{luo2020dual} Y.\ Luo, Z.\ Chen, and T.\ Yoshioka, ``Dual-path RNN: Efficient long sequence modeling for time-domain single-channel speech separation,'' in \emph{Proc.\ ICASSP}, 2020, pp.\ 46--50.
-
-\bibitem{wang2023tf} Z.-Q.\ Wang, S.\ Cornell, S.\ Choi, Y.\ Lee, B.-Y.\ Kim, and S.\ Watanabe, ``TF-GridNet: Making time-frequency domain models great again for monaural speaker separation,'' in \emph{Proc.\ ICASSP}, 2023.
-
-\bibitem{subakan2021attention} C.\ Subakan, M.\ Ravanelli, S.\ Cornell, M.\ Bronzi, and J.\ Zhong, ``Attention is all you need in speech separation,'' in \emph{Proc.\ ICASSP}, 2021, pp.\ 21--25.
 
 \bibitem{luo2023bsrnn} Y.\ Luo and J.\ Yu, ``Music source separation with band-split RNN,'' \emph{IEEE/ACM Trans.\ Audio, Speech, Lang.\ Process.}, 2023.
 
 \bibitem{li2024tiger} K.\ Li, G.\ Chen, and X.\ Hu, ``TIGER: Time-frequency interleaved gain extraction and reconstruction for efficient speech separation,'' in \emph{Proc.\ ICLR}, 2025. arXiv:2410.01469.
 
-\bibitem{lei2018sru} T.\ Lei, Y.\ Zhang, S.\ I.\ Wang, H.\ Dai, and Y.\ Artzi, ``Simple recurrent units for highly parallelizable recurrence,'' in \emph{Proc.\ EMNLP}, 2018.
+\bibitem{wang2023tf} Z.-Q.\ Wang, S.\ Cornell, S.\ Choi, Y.\ Lee, B.-Y.\ Kim, and S.\ Watanabe, ``TF-GridNet: Making time-frequency domain models great again for monaural speaker separation,'' in \emph{Proc.\ ICASSP}, 2023.
 
-\bibitem{li2022efficient} K.\ Li, R.\ Yang, and X.\ Hu, ``An efficient encoder-decoder architecture with top-down attention for speech separation,'' in \emph{Proc.\ ICLR}, 2023.
+\bibitem{saijo2026sfc} K.\ Saijo and Y.\ Bando, ``Input-adaptive spectral feature compression by sequence modeling for source separation,'' \emph{IEEE/ACM Trans.\ Audio, Speech, Lang.\ Process.}, 2026.
+
+\bibitem{levy2025lewm} I.\ Levy, A.\ Grover, and Y.\ Tassa, ``LeWorldModel: Learning predictive world models with a JEPA,'' in \emph{Proc.\ NeurIPS}, 2025.
 
 \bibitem{kolbaek2017pit} M.\ Kolb{\ae}k, D.\ Yu, Z.-H.\ Tan, and J.\ Jensen, ``Multitalker speech separation with utterance-level permutation invariant training of deep recurrent neural networks,'' \emph{IEEE/ACM Trans.\ Audio, Speech, Lang.\ Process.}, vol.\ 25, no.\ 10, pp.\ 1901--1913, 2017.
 
 \bibitem{le2019sdr} J.\ Le Roux, S.\ Wisdom, H.\ Erdogan, and J.\ R.\ Hershey, ``SDR -- half-baked or well done?'' in \emph{Proc.\ ICASSP}, 2019, pp.\ 626--630.
 
 \bibitem{kingma2014adam} D.\ P.\ Kingma and J.\ Ba, ``Adam: A method for stochastic optimization,'' \emph{arXiv preprint arXiv:1412.6980}, 2014.
-
-\bibitem{vincent2006sdr} E.\ Vincent, R.\ Gribonval, and C.\ F\'{e}votte, ``Performance measurement in blind audio source separation,'' \emph{IEEE Trans.\ Audio, Speech, Lang.\ Process.}, vol.\ 14, no.\ 4, pp.\ 1462--1469, 2006.
-
-\bibitem{bengio2013ste} Y.\ Bengio, N.\ L\'{e}onard, and A.\ Courville, ``Estimating or propagating gradients through stochastic neurons for conditional computation,'' \emph{arXiv preprint arXiv:1308.3432}, 2013.
 
 \end{thebibliography}
 

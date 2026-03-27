@@ -107,6 +107,14 @@ class AudioLightningModule(pl.LightningModule):
         est_sources = self(mixtures)
         loss = self.loss_func["train"](est_sources, targets)
 
+        # SIGReg auxiliary loss (anti key-collapse regularization)
+        sigreg_loss = getattr(self.audio_model, '_sigreg_loss', None)
+        if sigreg_loss is not None:
+            sigreg_lambda = getattr(self.audio_model, 'sigreg_lambda', 0.0)
+            loss = loss + sigreg_lambda * sigreg_loss
+            self.log("sigreg_loss", sigreg_loss.detach(), on_epoch=True,
+                     prog_bar=True, sync_dist=True, logger=True)
+
         self.log(
             "train_loss",
             loss,

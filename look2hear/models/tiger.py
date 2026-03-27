@@ -530,6 +530,9 @@ class TIGER(BaseModel):
         use_sfc=False,
         sfc_d_inner=64,
         sfc_n_heads=4,
+        sigreg_lambda=0.0,
+        sigreg_n_proj=64,
+        sigreg_n_quad=32,
         # Deprecated params kept for checkpoint/config compat (ignored)
         adaptive_boundaries=False, boundary_tau=0.7, boundary_router=False,
         router_alpha=0.1, router_warmup_epochs=0, boundary_warmup_epochs=0,
@@ -562,9 +565,12 @@ class TIGER(BaseModel):
         print(self.band_width)
 
         self.use_sfc = use_sfc
+        self.sigreg_lambda = sigreg_lambda
+        self._sigreg_loss = None
         if use_sfc:
             from .sfc import SFCEncoder, SFCDecoder
-            self.sfc_encoder = SFCEncoder(self.enc_dim, self.nband, self.feature_dim, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
+            sigreg_config = dict(n_proj=sigreg_n_proj, n_quad=sigreg_n_quad) if sigreg_lambda > 0 else None
+            self.sfc_encoder = SFCEncoder(self.enc_dim, self.nband, self.feature_dim, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads, sigreg_config=sigreg_config)
             self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
         else:
             self.BN = nn.ModuleList([])
@@ -622,6 +628,7 @@ class TIGER(BaseModel):
 
         if self.use_sfc:
             subband_feature = self.sfc_encoder(spec_RI)
+            self._sigreg_loss = self.sfc_encoder._sigreg_loss
             sep_output = self.separator(subband_feature).view(batch_size*nch, self.nband, self.feature_dim, -1)
             mr, mi = self.sfc_decoder(sep_output)
             est_spec = torch.complex(spec.real.unsqueeze(1)*mr - spec.imag.unsqueeze(1)*mi,

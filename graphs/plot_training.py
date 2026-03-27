@@ -142,6 +142,12 @@ EXPERIMENTS = [
         "marker": "v",
         "jobs": [204389],
     },
+    {
+        "label": "AdapTIGER v7 SIGReg (seed=1339)",
+        "color": "#9467bd",
+        "marker": "*",
+        "jobs": [204402],
+    },
 ]
 
 

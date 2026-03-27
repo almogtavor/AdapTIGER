@@ -95,7 +95,7 @@ class SFCEncoder(nn.Module):
     """
 
     def __init__(self, n_freq, n_bands, d_model, band_widths,
-                 d_inner=16, n_heads=1):
+                 d_inner=16, n_heads=1, sigreg_config=None):
         super().__init__()
         self.n_freq = n_freq
         self.n_bands = n_bands
@@ -123,6 +123,14 @@ class SFCEncoder(nn.Module):
         self.pos_bias = nn.Parameter(enc_bias)
         self.register_buffer('_qk_ema', torch.tensor(0.1))
 
+        # SIGReg: anti key-collapse regularization (LeWorldModel paper)
+        self._sigreg_loss = None
+        if sigreg_config is not None:
+            from .sigreg import SIGReg
+            self.sigreg = SIGReg(**sigreg_config)
+        else:
+            self.sigreg = None
+
     def forward(self, spec_RI):
         """
         Args:
@@ -137,6 +145,19 @@ class SFCEncoder(nn.Module):
         x = self.input_proj(x)
         # (B*T, d_inner, F) → (B*T, F, d_inner)
         x = x.transpose(1, 2)
+        # SIGReg on keys: prevent collapse by enforcing Gaussian spread
+        if self.training and self.sigreg is not None:
+            n_frames = x.shape[0]
+            n_sample = min(4, n_frames)
+            idx = torch.randperm(n_frames, device=x.device)[:n_sample]
+            keys_sample = self.attn.k_proj(x[idx])  # (n_sample, F, d_inner)
+            keys_flat = keys_sample.reshape(-1, self.d_inner)
+            if keys_flat.shape[0] > 1024:
+                sub_idx = torch.randperm(keys_flat.shape[0], device=x.device)[:1024]
+                keys_flat = keys_flat[sub_idx]
+            self._sigreg_loss = self.sigreg(keys_flat)
+        else:
+            self._sigreg_loss = None
         # Estimate QK magnitude and scale bias to match (no grad, cheap sample)
         with torch.no_grad():
             q_s = self.attn.q_proj(self.queries.unsqueeze(0))
