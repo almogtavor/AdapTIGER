@@ -30,12 +30,13 @@ class LightCrossAttention(nn.Module):
         self.v_proj = nn.Linear(d_model, d_model, bias=False)
         self.out_proj = nn.Linear(d_model, d_model, bias=False)
 
-    def forward(self, x_kv, x_q, pos_bias=None):
+    def forward(self, x_kv, x_q, pos_bias=None, return_weights=False):
         """
         Args:
             x_kv: (B, kv_len, d_model)
             x_q:  (B, q_len, d_model) or (q_len, d_model) for shared queries
             pos_bias: (1, n_heads, q_len, kv_len)
+            return_weights: if True, return (output, attn_weights)
         """
         B = x_kv.shape[0]
         if x_q.dim() == 2:
@@ -45,9 +46,19 @@ class LightCrossAttention(nn.Module):
         k = self.k_proj(x_kv).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
         v = self.v_proj(x_kv).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
 
-        out = F.scaled_dot_product_attention(q, k, v, attn_mask=pos_bias)
-        out = out.transpose(1, 2).contiguous().view(B, -1, self.d_model)
-        return self.out_proj(out)
+        if return_weights:
+            # Manual attention to extract weights
+            scores = torch.matmul(q, k.transpose(-2, -1)) / (self.d_head ** 0.5)
+            if pos_bias is not None:
+                scores = scores + pos_bias
+            weights = torch.softmax(scores, dim=-1)
+            out = torch.matmul(weights, v)
+            out = out.transpose(1, 2).contiguous().view(B, -1, self.d_model)
+            return self.out_proj(out), weights
+        else:
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=pos_bias)
+            out = out.transpose(1, 2).contiguous().view(B, -1, self.d_model)
+            return self.out_proj(out)
 
 
 def build_position_bias(band_widths, n_freq, n_bands, n_heads):
@@ -145,19 +156,6 @@ class SFCEncoder(nn.Module):
         x = self.input_proj(x)
         # (B*T, d_inner, F) → (B*T, F, d_inner)
         x = x.transpose(1, 2)
-        # SIGReg on keys: prevent collapse by enforcing Gaussian spread
-        if self.training and self.sigreg is not None:
-            n_frames = x.shape[0]
-            n_sample = min(4, n_frames)
-            idx = torch.randperm(n_frames, device=x.device)[:n_sample]
-            keys_sample = self.attn.k_proj(x[idx])  # (n_sample, F, d_inner)
-            keys_flat = keys_sample.reshape(-1, self.d_inner)
-            if keys_flat.shape[0] > 1024:
-                sub_idx = torch.randperm(keys_flat.shape[0], device=x.device)[:1024]
-                keys_flat = keys_flat[sub_idx]
-            self._sigreg_loss = self.sigreg(keys_flat)
-        else:
-            self._sigreg_loss = None
         # Estimate QK magnitude and scale bias to match (no grad, cheap sample)
         with torch.no_grad():
             q_s = self.attn.q_proj(self.queries.unsqueeze(0))
@@ -166,8 +164,21 @@ class SFCEncoder(nn.Module):
             if self.training:
                 self._qk_ema.lerp_(qk_std, 0.01)
         bias_scale = self._qk_ema / (self.pos_bias.detach().std() + 1e-6)
-        # Cross-attention: (B*T, K, d_inner)
-        out = self.attn(x, self.queries, self.pos_bias * bias_scale)
+        scaled_bias = self.pos_bias * bias_scale
+        # Cross-attention with optional weight extraction for SIGReg
+        if self.training and self.sigreg is not None:
+            out, weights = self.attn(x, self.queries, scaled_bias, return_weights=True)
+            # SIGReg on attention weights across time frames:
+            # weights: (B*T, n_heads, K, F) — sample time frames, flatten K*F per frame
+            n_frames = weights.shape[0]
+            n_sample = min(16, n_frames)
+            idx = torch.randperm(n_frames, device=x.device)[:n_sample]
+            # (n_sample, n_heads, K, F) → (n_sample, n_heads*K*F)
+            w_sample = weights[idx].reshape(n_sample, -1)
+            self._sigreg_loss = self.sigreg(w_sample)
+        else:
+            out = self.attn(x, self.queries, scaled_bias)
+            self._sigreg_loss = None
         # Project to d_model: (B*T, K, d_model)
         out = self.output_proj(out)
         # Reshape to separator format: (B, K, d_model, T)

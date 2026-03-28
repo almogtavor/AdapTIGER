@@ -148,6 +148,12 @@ EXPERIMENTS = [
         "marker": "*",
         "jobs": [204402],
     },
+    {
+        "label": "AdapTIGER v8 SIGReg-attn (seed=1337)",
+        "color": "#ff6600",
+        "marker": "h",
+        "jobs": [204501],
+    },
 ]
 
 
