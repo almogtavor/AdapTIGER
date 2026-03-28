@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./venv/bin/python:*)",
+      "Bash(./venv/bin/pip install:*)",
+      "Bash(for j in 170985 171041 171036 171322 171323)",
+      "Bash(do echo \"=== $j ===\")",
+      "Read(//home/yandex/APDL2526a/almogt/TIGER-plus/logs/**)",
+      "Bash(done)",
+      "Bash(for jid:*)",
+      "Bash(do echo:*)",
+      "Bash(squeue -u $USER -o '%.10i %.12P %.35j %.8u %.2t %.10M %.6D %R')",
+      "Bash(squeue -u almogt -o '%.10i %.12P %.35j %.8u %.2t %.10M %.6D %R')",
+      "Bash(source venv/bin/activate)",
+      "Bash(python plot_training.py)",
+      "Bash(grep [TRAIN].*epoch.*done /home/yandex/APDL2526a/almogt/TIGER-plus/logs/train.156483.log)",
+      "Bash(grep [TRAIN].*epoch.*done /home/yandex/APDL2526a/almogt/TIGER-plus/logs/train.177909.log)",
+      "Bash(squeue -u $USER --format=\"%.10i %.10P %.12j %.8u %.2t %.10M %.6D %R\")",
+      "Bash(for j:*)"
+    ]
+  }
+}

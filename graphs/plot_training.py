@@ -154,6 +154,24 @@ EXPERIMENTS = [
         "marker": "h",
         "jobs": [204501],
     },
+    {
+        "label": "AdapTIGER v9 (seed=1337)",
+        "color": "#e6b800",
+        "marker": "X",
+        "jobs": [205626],
+    },
+    {
+        "label": "AdapTIGER v9 (seed=1338)",
+        "color": "#b38f00",
+        "marker": "X",
+        "jobs": [205628],
+    },
+    {
+        "label": "AdapTIGER v9 (seed=1339)",
+        "color": "#806000",
+        "marker": "X",
+        "jobs": [205696],
+    },
 ]
 
 

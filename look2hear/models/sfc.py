@@ -15,6 +15,19 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+class RMSNorm1d(nn.Module):
+    """RMSNorm for (B, C, L) tensors, normalizing over C."""
+
+    def __init__(self, d, eps=1e-6):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(d))
+        self.eps = eps
+
+    def forward(self, x):
+        rms = x.float().pow(2).mean(dim=1, keepdim=True).add(self.eps).rsqrt()
+        return (x * rms).type_as(x) * self.weight[:, None]
+
+
 class LightCrossAttention(nn.Module):
     """Minimal cross-attention with positional bias. No FFN."""
 
@@ -87,9 +100,9 @@ def build_position_bias(band_widths, n_freq, n_bands, n_heads):
         bias[0, 0, k, right] = (end - 1) - f[right]
         start = end
 
-    # No clamp — EMA scaling in forward() normalizes P to match QK magnitude.
-    # The raw P values encode relative band structure (center vs edge vs outside),
-    # and the EMA scale factor adjusts the absolute magnitude dynamically.
+    # Log-compress: raw ranges to -320, std≈87 → EMA dead.
+    # Log1p: [-320,0]→[-5.77,0], std≈1.16, preserves relative order.
+    bias = -torch.log1p(bias.abs())
 
     encoder_bias = bias.expand(1, n_heads, n_bands, n_freq).clone()
     decoder_bias = encoder_bias.permute(0, 1, 3, 2).contiguous()
@@ -118,7 +131,7 @@ class SFCEncoder(nn.Module):
             nn.Conv1d(2, d_inner, kernel_size=3, padding=1),
             nn.GELU(),
             nn.Conv1d(d_inner, d_inner, kernel_size=3, padding=1),
-            nn.GroupNorm(1, d_inner),  # normalize features so QK scores stay bounded
+            RMSNorm1d(d_inner),
         )
         # Cross-attention: 67 queries attend to 321 frequency keys/values
         self.attn = LightCrossAttention(d_inner, n_heads)
@@ -127,12 +140,10 @@ class SFCEncoder(nn.Module):
         # Project from d_inner to separator feature dim
         self.output_proj = nn.Linear(d_inner, d_model)
 
-        # Position bias: learnable, scaled at runtime to match QK magnitude via EMA.
-        # No arbitrary clamp — instead we normalize P to have similar std to QK scores,
-        # so neither dominates regardless of d_inner or training stage.
+        # Position bias: learnable, log-compressed at init so P and QK are similar scale.
+        # With normalized inputs (RMSNorm), QK scores are bounded → no EMA needed.
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
-        self.register_buffer('_qk_ema', torch.tensor(0.1))
 
         # SIGReg: anti key-collapse regularization (LeWorldModel paper)
         self._sigreg_loss = None
@@ -156,18 +167,9 @@ class SFCEncoder(nn.Module):
         x = self.input_proj(x)
         # (B*T, d_inner, F) → (B*T, F, d_inner)
         x = x.transpose(1, 2)
-        # Estimate QK magnitude and scale bias to match (no grad, cheap sample)
-        with torch.no_grad():
-            q_s = self.attn.q_proj(self.queries.unsqueeze(0))
-            k_s = self.attn.k_proj(x[:1])
-            qk_std = (q_s @ k_s.transpose(-1, -2)).std() / (self.attn.d_head ** 0.5)
-            if self.training:
-                self._qk_ema.lerp_(qk_std, 0.01)
-        bias_scale = self._qk_ema / (self.pos_bias.detach().std() + 1e-6)
-        scaled_bias = self.pos_bias * bias_scale
         # Cross-attention with optional weight extraction for SIGReg
         if self.training and self.sigreg is not None:
-            out, weights = self.attn(x, self.queries, scaled_bias, return_weights=True)
+            out, weights = self.attn(x, self.queries, self.pos_bias, return_weights=True)
             # SIGReg on attention weights across time frames:
             # weights: (B*T, n_heads, K, F) — sample time frames, flatten K*F per frame
             n_frames = weights.shape[0]
@@ -176,9 +178,13 @@ class SFCEncoder(nn.Module):
             # (n_sample, n_heads, K, F) → (n_sample, n_heads*K*F)
             w_sample = weights[idx].reshape(n_sample, -1)
             self._sigreg_loss = self.sigreg(w_sample)
+            # Cheap adaptivity proxy: std of attention weights across sampled frames
+            # weights[idx]: (n_sample, n_heads, K, F) → std over samples, mean over heads/F
+            self._adaptivity = weights[idx].std(dim=0).mean().detach()
         else:
-            out = self.attn(x, self.queries, scaled_bias)
+            out = self.attn(x, self.queries, self.pos_bias)
             self._sigreg_loss = None
+            self._adaptivity = None
         # Project to d_model: (B*T, K, d_model)
         out = self.output_proj(out)
         # Reshape to separator format: (B, K, d_model, T)
@@ -202,8 +208,11 @@ class SFCDecoder(nn.Module):
         self.d_inner = d_inner
         self.num_sources = num_sources
 
-        # Project separator output to d_inner
-        self.input_proj = nn.Linear(d_model, d_inner)
+        # Project separator output to d_inner + normalize so QK scores are bounded.
+        self.input_proj = nn.Sequential(
+            nn.Linear(d_model, d_inner),
+            nn.RMSNorm(d_inner),
+        )
         # Cross-attention: 321 freq queries attend to 67 band keys/values
         self.attn = LightCrossAttention(d_inner, n_heads)
         # Learnable frequency queries
@@ -211,10 +220,10 @@ class SFCDecoder(nn.Module):
         # Project to mask: 4 = 2 (mag/gate sigmoid) × 2 (real/imag)
         self.output_proj = nn.Linear(d_inner, num_sources * 4)
 
-        # Position bias: learnable, scaled via EMA to match QK magnitude.
+        # Position bias: learnable, log-compressed at init. No EMA needed
+        # because normalized inputs keep QK scores bounded.
         _, dec_bias = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(dec_bias)
-        self.register_buffer('_qk_ema', torch.tensor(0.1))
 
     def forward(self, sep_output):
         """
@@ -227,18 +236,10 @@ class SFCDecoder(nn.Module):
         B, K, D, T = sep_output.shape
         # (B, K, d_model, T) → (B, T, K, d_model) → (B*T, K, d_model)
         x = sep_output.permute(0, 3, 1, 2).reshape(B * T, K, D)
-        # Project to d_inner: (B*T, K, d_inner)
+        # Project to d_inner + normalize: (B*T, K, d_inner)
         x = self.input_proj(x)
-        # Scale bias to match QK magnitude via EMA
-        with torch.no_grad():
-            q_s = self.attn.q_proj(self.queries.unsqueeze(0))
-            k_s = self.attn.k_proj(x[:1])
-            qk_std = (q_s @ k_s.transpose(-1, -2)).std() / (self.attn.d_head ** 0.5)
-            if self.training:
-                self._qk_ema.lerp_(qk_std, 0.01)
-        bias_scale = self._qk_ema / (self.pos_bias.detach().std() + 1e-6)
         # Cross-attention: (B*T, F, d_inner)
-        out = self.attn(x, self.queries, self.pos_bias * bias_scale)
+        out = self.attn(x, self.queries, self.pos_bias)
         # Project to masks: (B*T, F, num_sources*4)
         out = self.output_proj(out)
         # Reshape: (B, T, F, num_sources*4) → (B, num_sources*4, F, T)

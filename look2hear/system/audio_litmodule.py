@@ -63,6 +63,7 @@ class AudioLightningModule(pl.LightningModule):
         self.validation_step_outputs = []
         self.test_step_outputs = []
         self._manual_plateau_scheduler = None
+        self._loss_ema = None  # EMA of |separation loss| for SIGReg scaling
         
 
     def forward(self, wav, mouth=None):
@@ -108,11 +109,29 @@ class AudioLightningModule(pl.LightningModule):
         loss = self.loss_func["train"](est_sources, targets)
 
         # SIGReg auxiliary loss (anti key-collapse regularization)
+        # Scale sigreg to be ~5% of |separation loss| via EMA tracking.
+        # Linear warmup over first 12 epochs to avoid destabilizing early training.
         sigreg_loss = getattr(self.audio_model, '_sigreg_loss', None)
-        if sigreg_loss is not None:
-            sigreg_lambda = getattr(self.audio_model, 'sigreg_lambda', 0.0)
-            loss = loss + sigreg_lambda * sigreg_loss
+        if sigreg_loss is not None and sigreg_loss > 0:
+            sigreg_target_ratio = 0.10  # target: sigreg term = 10% of |sep loss|
+            warmup_epochs = 12
+            warmup = min(1.0, self.current_epoch / warmup_epochs)
+            # Track |separation loss| with EMA
+            with torch.no_grad():
+                loss_abs = loss.detach().abs()
+                if self._loss_ema is None:
+                    self._loss_ema = loss_abs.item()
+                else:
+                    self._loss_ema = 0.99 * self._loss_ema + 0.01 * loss_abs.item()
+                # Scale λ so that λ*sigreg ≈ target_ratio * |sep_loss|
+                adaptive_lambda = sigreg_target_ratio * self._loss_ema / (sigreg_loss.detach() + 1e-6)
+            loss = loss + warmup * adaptive_lambda * sigreg_loss
             self.log("sigreg_loss", sigreg_loss.detach(), on_epoch=True,
+                     prog_bar=True, sync_dist=True, logger=True)
+
+        adaptivity = getattr(self.audio_model, '_adaptivity', None)
+        if adaptivity is not None:
+            self.log("adaptivity", adaptivity, on_epoch=True,
                      prog_bar=True, sync_dist=True, logger=True)
 
         self.log(

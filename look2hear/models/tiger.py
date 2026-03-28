@@ -629,6 +629,7 @@ class TIGER(BaseModel):
         if self.use_sfc:
             subband_feature = self.sfc_encoder(spec_RI)
             self._sigreg_loss = self.sfc_encoder._sigreg_loss
+            self._adaptivity = self.sfc_encoder._adaptivity
             sep_output = self.separator(subband_feature).view(batch_size*nch, self.nband, self.feature_dim, -1)
             mr, mi = self.sfc_decoder(sep_output)
             est_spec = torch.complex(spec.real.unsqueeze(1)*mr - spec.imag.unsqueeze(1)*mi,

@@ -82,9 +82,20 @@ class SimpleProgressCallback(Callback):
         left = total - step
         loss = trainer.callback_metrics.get("train_loss")
         loss_str = f"  loss={loss:.4f}" if loss is not None else ""
+        sigreg = trainer.callback_metrics.get("sigreg_loss")
+        sigreg_str = f"  sigreg={sigreg:.4f}" if sigreg is not None else ""
+        adapt = trainer.callback_metrics.get("adaptivity")
+        adapt_str = f"  adapt={adapt:.6f}" if adapt is not None else ""
+        lr = pl_module.optimizers().param_groups[0]["lr"]
+        lr_str = f"  lr={lr:.6f}"
+        mem_str = ""
+        if torch.cuda.is_available():
+            mem_gb = torch.cuda.max_memory_allocated() / (1024**3)
+            mem_str = f"  gpu_mem={mem_gb:.1f}GB"
         print(
             f"[TRAIN] epoch {epoch}/{max_ep}  step {step}/{total}  "
-            f"left={left}  elapsed={elapsed}  step_time={step_time}{loss_str}",
+            f"left={left}  elapsed={elapsed}  step_time={step_time}"
+            f"{loss_str}{sigreg_str}{adapt_str}{lr_str}{mem_str}",
             flush=True,
         )
 
