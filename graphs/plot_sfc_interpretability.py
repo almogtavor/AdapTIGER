@@ -29,16 +29,25 @@ OUTPUT_DIR = os.path.join(ROOT, "analysis_outputs", "sfc_interpretability")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 # --- Multi-seed experiment paths ---
-SFC_SEEDS = [
+# v9 seeds (completed, for reference in comparison charts)
+V9_SEEDS = [
     {"label": "v9-s1337", "ckpt_dir": "TIGER-SFC-v9-3s-205626", "config": "tiger-sfc-v9-3s.yml"},
     {"label": "v9-s1338", "ckpt_dir": "TIGER-SFC-v9-3s-205628", "config": "tiger-sfc-v9-3s-seed1338.yml"},
     {"label": "v9-s1339", "ckpt_dir": "TIGER-SFC-v9-3s-205696", "config": "tiger-sfc-v9-3s-seed1339.yml"},
 ]
-SEED_COLORS = ["#FF8DCE", "#B30E6A", "#500190"]
 
-# v10 experiment (single seed, still training)
+# v11 seeds (current primary – SwiGLU FFN + fixed SIGReg buffer)
+SFC_SEEDS = [
+    {"label": "v11-s1337", "ckpt_dir": "TIGER-SFC-v11-3s-209530", "config": "tiger-sfc-v11-3s.yml"},
+    {"label": "v11-s1338", "ckpt_dir": "TIGER-SFC-v11-3s-209559", "config": "tiger-sfc-v11-3s-seed1338.yml"},
+    {"label": "v11-s1339", "ckpt_dir": "TIGER-SFC-v11-3s-209560", "config": "tiger-sfc-v11-3s-seed1339.yml"},
+]
+SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
+
+# v10 experiment (completed, d_inner=48, single seed)
 V10_INFO = {"label": "v10-s1337", "ckpt_dir": "TIGER-SFC-v10-3s-206785", "config": "tiger-sfc-v10-3s.yml"}
 V10_COLOR = "#2196F3"
+V11_COLOR = "#00C49A"
 
 BASELINE_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-EchoSet-8GPU-157735")
 BASELINE_CONFIG = os.path.join(ROOT, "configs", "tiger-echoset-8gpu.yml")
@@ -458,6 +467,9 @@ def compute_band_features(model, test_dir, n_samples=20):
             w = torch.softmax(scores, dim=-1)
             out = torch.matmul(w, v).transpose(1, 2).reshape(B * T, -1, attn.n_heads * attn.d_head)
             out = attn.out_proj(out)  # (B*T, K, d_inner)
+            # Apply SwiGLU FFN with residual if present
+            if hasattr(enc, 'ffn'):
+                out = enc.ffn(out) + out
             # Average over time frames
             feat = out.mean(dim=0).numpy()  # (K, d_inner)
             all_feats.append(feat)
@@ -507,16 +519,24 @@ def compute_baseline_band_features(test_dir, n_samples=20):
 # Chart 3 – Band cosine similarity matrix: Baseline vs v9 vs v10
 # ---------------------------------------------------------------------------
 
-def plot_chart3_cosine_similarity(baseline_feats, v9_feats, v10_feats, output_path):
+def plot_chart3_cosine_similarity(baseline_feats, v9_feats, v10_feats, output_path,
+                                  v11_feats=None):
     """Chart 3: K×K band cosine similarity heatmaps side-by-side."""
     from itertools import combinations
 
-    fig, axes = plt.subplots(1, 3, figsize=(22, 7))
     datasets = [
         ("Baseline (13.09 SI-SDRi)", baseline_feats),
         ("v9 best (11.67 SI-SDRi)", v9_feats),
-        ("v10 ep23 (training)", v10_feats),
+        ("v10 (11.33 SI-SDRi)", v10_feats),
     ]
+    if v11_feats is not None:
+        datasets.append(("v11 best (training)", v11_feats))
+
+    n_panels = len(datasets)
+    fig, axes = plt.subplots(1, n_panels, figsize=(7 * n_panels, 7))
+    if n_panels == 1:
+        axes = [axes]
+
     for ax, (title, feats) in zip(axes, datasets):
         avg = feats.mean(axis=0)  # (K, d)
         K = avg.shape[0]
@@ -585,7 +605,7 @@ def parse_val_loss_from_log(log_path):
 
 
 def plot_chart4_val_loss_trajectory(output_path):
-    """Chart 4: val loss over epochs for baseline, v9 seeds, v10."""
+    """Chart 4: val loss over epochs for baseline, v9 seeds, v10, v11 seeds."""
     LOG_DIR = os.path.join(ROOT, "logs")
 
     fig, axes = plt.subplots(1, 2, figsize=(18, 7))
@@ -597,50 +617,85 @@ def plot_chart4_val_loss_trajectory(output_path):
     bl_ep, bl_loss = parse_val_loss_from_log(os.path.join(LOG_DIR, "train.197127.log"))
     ax.plot(bl_ep, -bl_loss, "k-", linewidth=2.5, label="Baseline-3s (821K)", alpha=0.9)
 
-    # v9 seeds
+    # v9 seeds (thin, for reference)
     v9_jobs = [("v9-s1337", "train.205626.log"), ("v9-s1338", "train.205628.log"),
                ("v9-s1339", "train.205696.log")]
-    v9_colors = SEED_COLORS
+    v9_colors = ["#FF8DCE", "#B30E6A", "#500190"]
     for (label, logf), color in zip(v9_jobs, v9_colors):
         ep, loss = parse_val_loss_from_log(os.path.join(LOG_DIR, logf))
-        ax.plot(ep, -loss, color=color, linewidth=1.2, alpha=0.6, label=label)
+        ax.plot(ep, -loss, color=color, linewidth=0.8, alpha=0.35, label=label)
 
     # v10
     v10_ep, v10_loss = parse_val_loss_from_log(os.path.join(LOG_DIR, "train.206785.log"))
-    ax.plot(v10_ep, -v10_loss, color=V10_COLOR, linewidth=2.0, label="v10-s1337 (d=48)",
-            linestyle="--", alpha=0.9)
+    ax.plot(v10_ep, -v10_loss, color=V10_COLOR, linewidth=1.5, label="v10-s1337 (d=48)",
+            linestyle="--", alpha=0.7)
+
+    # v11 seeds (prominent)
+    v11_jobs = [("v11-s1337", "train.209530.log"), ("v11-s1338", "train.209559.log"),
+                ("v11-s1339", "train.209560.log")]
+    v11_colors = SEED_COLORS
+    for (label, logf), color in zip(v11_jobs, v11_colors):
+        logpath = os.path.join(LOG_DIR, logf)
+        if os.path.isfile(logpath):
+            ep, loss = parse_val_loss_from_log(logpath)
+            if len(ep) > 0:
+                ax.plot(ep, -loss, color=color, linewidth=1.8, alpha=0.85, label=label)
 
     ax.set_xlabel("Epoch", fontsize=12)
     ax.set_ylabel("Val SI-SDRi (higher = better)", fontsize=12)
     ax.set_title("Validation Loss Trajectory\n(negated: higher = better separation)",
                  fontsize=13, fontweight="bold")
-    ax.legend(fontsize=9)
+    ax.legend(fontsize=8, ncol=2)
     ax.grid(True, alpha=0.3)
 
     # --- Right: Epoch-matched gap to baseline ---
     ax = axes[1]
 
-    # v9 mean (interpolate to common epochs)
-    max_ep = min(len(bl_ep), min(len(parse_val_loss_from_log(os.path.join(LOG_DIR, l))[0])
-                                  for _, l in v9_jobs))
+    # v9 mean
+    max_ep_v9 = min(len(bl_ep), min(len(parse_val_loss_from_log(os.path.join(LOG_DIR, l))[0])
+                                     for _, l in v9_jobs))
     v9_all = []
     for _, logf in v9_jobs:
         ep, loss = parse_val_loss_from_log(os.path.join(LOG_DIR, logf))
-        v9_all.append(loss[:max_ep])
+        v9_all.append(loss[:max_ep_v9])
     v9_mean = np.mean(v9_all, axis=0)
     v9_std = np.std(v9_all, axis=0)
-    bl_matched = bl_loss[:max_ep]
-    gap_v9 = v9_mean - bl_matched  # both negative, gap = v9 - baseline (positive = v9 worse)
-    ep_range = bl_ep[:max_ep]
+    bl_matched_v9 = bl_loss[:max_ep_v9]
+    gap_v9 = v9_mean - bl_matched_v9
+    ep_range_v9 = bl_ep[:max_ep_v9]
 
-    ax.plot(ep_range, gap_v9, color="#B30E6A", linewidth=2.0, label="v9 mean gap to baseline")
-    ax.fill_between(ep_range, gap_v9 - v9_std, gap_v9 + v9_std, color="#B30E6A", alpha=0.15)
+    ax.plot(ep_range_v9, gap_v9, color="#B30E6A", linewidth=1.5, alpha=0.5,
+            label="v9 mean gap")
+    ax.fill_between(ep_range_v9, gap_v9 - v9_std, gap_v9 + v9_std,
+                    color="#B30E6A", alpha=0.08)
 
     # v10 gap
     v10_matched_len = min(len(v10_ep), len(bl_ep))
     v10_gap = v10_loss[:v10_matched_len] - bl_loss[:v10_matched_len]
-    ax.plot(bl_ep[:v10_matched_len], v10_gap, color=V10_COLOR, linewidth=2.0,
-            linestyle="--", label="v10 gap to baseline")
+    ax.plot(bl_ep[:v10_matched_len], v10_gap, color=V10_COLOR, linewidth=1.5,
+            linestyle="--", alpha=0.6, label="v10 gap")
+
+    # v11 mean gap
+    v11_all_losses = []
+    for _, logf in v11_jobs:
+        logpath = os.path.join(LOG_DIR, logf)
+        if os.path.isfile(logpath):
+            ep, loss = parse_val_loss_from_log(logpath)
+            if len(ep) > 0:
+                v11_all_losses.append((ep, loss))
+    if v11_all_losses:
+        max_ep_v11 = min(len(bl_ep), min(len(ep) for ep, _ in v11_all_losses))
+        v11_losses = np.array([loss[:max_ep_v11] for _, loss in v11_all_losses])
+        v11_mean = np.mean(v11_losses, axis=0)
+        v11_std = np.std(v11_losses, axis=0)
+        bl_matched_v11 = bl_loss[:max_ep_v11]
+        gap_v11 = v11_mean - bl_matched_v11
+        ep_range_v11 = bl_ep[:max_ep_v11]
+
+        ax.plot(ep_range_v11, gap_v11, color=V11_COLOR, linewidth=2.5,
+                label="v11 mean gap", alpha=0.9)
+        ax.fill_between(ep_range_v11, gap_v11 - v11_std, gap_v11 + v11_std,
+                        color=V11_COLOR, alpha=0.15)
 
     ax.axhline(0, color="black", linewidth=0.5, linestyle="-")
     ax.set_xlabel("Epoch", fontsize=12)
@@ -705,18 +760,29 @@ def main():
         os.path.join(OUTPUT_DIR, "sfc_input_adaptivity.png"),
     )
 
-    # Chart 3: Band cosine similarity (baseline vs v9 vs v10)
-    print("Loading v10 model for comparison...")
+    # Chart 3: Band cosine similarity (baseline vs v9 vs v10 vs v11)
+    print("Loading v10 and v9-best models for comparison...")
     v10_ckpt_dir = os.path.join(CKPT_DIR, V10_INFO["ckpt_dir"])
     v10_config = os.path.join(ROOT, "configs", V10_INFO["config"])
     v10_model, v10_conf, v10_epoch = load_model(v10_config, v10_ckpt_dir)
     print(f"  v10 epoch {v10_epoch}")
 
+    # Load v9 best seed for comparison
+    v9_best_info = V9_SEEDS[1]  # s1338
+    v9_ckpt_dir = os.path.join(CKPT_DIR, v9_best_info["ckpt_dir"])
+    v9_config = os.path.join(ROOT, "configs", v9_best_info["config"])
+    v9_model, _, v9_epoch = load_model(v9_config, v9_ckpt_dir)
+    print(f"  v9-s1338 epoch {v9_epoch}")
+
     print("Computing band features for collapse analysis (20 samples each)...")
     print("  v9-s1338 (best seed)...")
-    v9_feats = compute_band_features(models[1], TEST_DIR, n_samples=20)  # s1338
+    v9_feats = compute_band_features(v9_model, TEST_DIR, n_samples=20)
     print("  v10...")
     v10_feats = compute_band_features(v10_model, TEST_DIR, n_samples=20)
+    # Pick v11 best seed (s1339, highest val_loss) for Chart 3
+    print("  v11-best...")
+    v11_best_idx = 2  # s1339, best val_loss so far
+    v11_feats = compute_band_features(models[v11_best_idx], TEST_DIR, n_samples=20)
     print("  baseline...")
     baseline_feats = compute_baseline_band_features(TEST_DIR, n_samples=20)
 
@@ -724,6 +790,7 @@ def main():
     plot_chart3_cosine_similarity(
         baseline_feats, v9_feats, v10_feats,
         os.path.join(OUTPUT_DIR, "sfc_band_cosine_similarity.png"),
+        v11_feats=v11_feats,
     )
 
     # Chart 4: Val loss trajectory
