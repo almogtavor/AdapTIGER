@@ -9,14 +9,14 @@ def test_sigreg_standalone():
     from look2hear.models.sigreg import SIGReg
     sig = SIGReg(n_proj=32, n_quad=16)
 
-    # Diverse embeddings (random Gaussian) — should have low loss
+    # Diverse embeddings (random Gaussian) - should have low loss
     Z_diverse = torch.randn(256, 16, requires_grad=True)
     loss_diverse = sig(Z_diverse)
     loss_diverse.backward()
     assert Z_diverse.grad is not None, "No gradient on diverse embeddings"
     assert loss_diverse.item() < 1.0, f"Diverse loss too high: {loss_diverse.item()}"
 
-    # Collapsed embeddings (all similar) — should have higher loss
+    # Collapsed embeddings (all similar) - should have higher loss
     Z_collapsed = torch.randn(1, 16).expand(256, -1).clone().requires_grad_(True)
     loss_collapsed = sig(Z_collapsed)
     # Collapsed: all identical after standardization → variance=0 → clamped to 1e-6

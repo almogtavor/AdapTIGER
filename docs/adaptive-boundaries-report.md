@@ -8,12 +8,12 @@ The original TIGER model splits the STFT spectrum into **67 fixed subbands** usi
 |----------------|-----------|-------|------------|
 | 0 – 1 kHz     | 25 Hz     | 40    | Fine resolution for F0/F1/F2 formants |
 | 1 – 2 kHz     | 100 Hz    | 10    | Medium resolution for higher formants |
-| 2 – 4 kHz     | 250 Hz    | 8     | Coarser — consonant energy |
-| 4 – 8 kHz     | 500 Hz    | 8 + 1 | Coarsest — fricatives, residual |
+| 2 – 4 kHz     | 250 Hz    | 8     | Coarser - consonant energy |
+| 4 – 8 kHz     | 500 Hz    | 8 + 1 | Coarsest - fricatives, residual |
 
 Each band has its own dedicated **band-split** layer (GroupNorm + Conv1d) and **band-restoration** layer (mask head), meaning the number of parameters scales with band count and individual band widths. With 67 bands, the original model has **821K parameters**.
 
-The hypothesis behind our three variants: these fixed boundaries may be suboptimal. Letting the model learn its own frequency decomposition — either globally or conditioned on the input — could improve separation quality. All three variants keep the same 67 subbands and initialize their band widths to the original LowFreqNarrowSplit values, so training starts from the known-good decomposition and can drift from there.
+The hypothesis behind our three variants: these fixed boundaries may be suboptimal. Letting the model learn its own frequency decomposition - either globally or conditioned on the input - could improve separation quality. All three variants keep the same 67 subbands and initialize their band widths to the original LowFreqNarrowSplit values, so training starts from the known-good decomposition and can drift from there.
 
 ---
 
@@ -66,7 +66,7 @@ mask_real_f = torch.einsum('bkst,fk->bfst', mask_real, A)
 mask_imag_f = torch.einsum('bkst,fk->bfst', mask_imag, A)
 ```
 
-**Shared band-split and band-restoration layers** — since bands now have variable widths and soft assignment, we can't use per-band layers with width-specific dimensions. Instead, the soft-pooled representation is always 2-channel (real/imag) per band, processed by a single shared band-split layer and band-restoration head:
+**Shared band-split and band-restoration layers** - since bands now have variable widths and soft assignment, we can't use per-band layers with width-specific dimensions. Instead, the soft-pooled representation is always 2-channel (real/imag) per band, processed by a single shared band-split layer and band-restoration head:
 
 ```python
 self.BN_adaptive = nn.Sequential(
@@ -110,7 +110,7 @@ The router is a simple linear layer mapping the mean spectral magnitude to per-b
 
 ```python
 if boundary_router:
-    self.router_alpha = router_alpha  # 0.1 — controls offset scale
+    self.router_alpha = router_alpha  # 0.1 - controls offset scale
     self.router = nn.Linear(self.enc_dim, self.nband)  # F=321 -> K=67
     nn.init.zeros_(self.router.weight)  # start with zero offset
     nn.init.zeros_(self.router.bias)
@@ -119,8 +119,8 @@ if boundary_router:
 In the forward pass, the router sees the **mean spectral magnitude** and produces offsets:
 
 ```python
-mag = spec.abs().mean(dim=-1)    # B*nch, F — average magnitude across time
-offsets = self.router(mag)        # B*nch, K — per-band offset
+mag = spec.abs().mean(dim=-1)    # B*nch, F - average magnitude across time
+offsets = self.router(mag)        # B*nch, K - per-band offset
 ```
 
 Offsets are added to the anchor logits with a small scaling factor `alpha=0.1`:
@@ -133,7 +133,7 @@ def _compute_soft_assignment(self, offsets=None):
     ...
 ```
 
-This makes the assignment matrix **batch-dependent** — different inputs get different band boundaries:
+This makes the assignment matrix **batch-dependent** - different inputs get different band boundaries:
 
 ```python
 # With router: batch-dependent einsum
@@ -155,7 +155,7 @@ mask_real_f = torch.einsum('bkst,bfk->bfst', mask_real, A)
 ### Idea
 Combine both mechanisms: the band boundaries are **learnable parameters** (like Variant 1), AND the router provides **input-dependent offsets** on top (like Variant 2). The learnable anchor can find a globally better decomposition, while the router fine-tunes it per input.
 
-The code is identical — both flags are simply turned on:
+The code is identical - both flags are simply turned on:
 
 ```yaml
 adaptive_boundaries: true
@@ -185,12 +185,12 @@ The effective logits become: `learned_anchor + 0.1 * router(mean_magnitude)`.
 | **Mask granularity** | Per-frequency-bin | Per-band (1 scalar → unpooled) | Per-band (1 scalar → unpooled) | Per-band (1 scalar → unpooled) |
 | **Total params** | 821K | ~586K | ~586K | ~586K |
 | **Input-dependent bands** | No | No | Yes (router offsets) | Yes (router offsets) |
-| `adaptive_boundaries` | — | `true` | `false` | `true` |
-| `boundary_router` | — | `false` | `true` | `true` |
-| `boundary_tau` | — | 1.0 | 1.0 | 1.0 |
-| `router_alpha` | — | — | 0.1 | 0.1 |
+| `adaptive_boundaries` | - | `true` | `false` | `true` |
+| `boundary_router` | - | `false` | `true` | `true` |
+| `boundary_tau` | - | 1.0 | 1.0 | 1.0 |
+| `router_alpha` | - | - | 0.1 | 0.1 |
 
-**Key takeaway:** The 67→1 collapse in band-split/band-restoration layers drops **259K params → 1.4K params** — a 182× reduction in the exact components responsible for per-frequency spectral detail. The adaptive variants trade spectral resolution for boundary flexibility, and so far spectral resolution wins.
+**Key takeaway:** The 67→1 collapse in band-split/band-restoration layers drops **259K params → 1.4K params** - a 182× reduction in the exact components responsible for per-frequency spectral detail. The adaptive variants trade spectral resolution for boundary flexibility, and so far spectral resolution wins.
 
 ---
 
@@ -216,13 +216,13 @@ For reference, the baseline TIGER reached val_loss ~ -13.4 at epoch 58.
 
 ### Val Loss Trajectories
 
-**Anchor+Offset Adaptive (172164)** — smooth, monotonic improvement:
+**Anchor+Offset Adaptive (172164)** - smooth, monotonic improvement:
 ```
 ep10: -5.52  ep11: -6.08  ep12: -6.32  ep13: -6.54  ep14: -6.58
 ep15: -6.85  ep16: -6.97  ep17: -7.01  ep18: -7.31  ep19: -7.40
 ```
 
-**Adaptive Boundaries (172172)** — volatile with dips:
+**Adaptive Boundaries (172172)** - volatile with dips:
 ```
 ep7: -4.77   ep8: -4.78   ep9: -5.22   ep10: -4.97  ep11: -4.66
 ep12: -4.29  ep13: -5.61  ep14: -5.54  ep15: -5.31  ep16: -5.53
@@ -241,7 +241,7 @@ This is likely the **dominant factor**. The original TIGER has **67 independent 
 Our adaptive variants replace all of this with a **single shared band-split layer (2 → 128) and a single shared band-restoration head (128 → 8)**. This means:
 - The 25 Hz band and the 500 Hz band are processed by the exact same weights.
 - The band-split layer receives only 2 channels (pooled real + pooled imag) per band, regardless of the band's spectral richness. The original model sees the full fine-grained spectral detail within each band.
-- **The shared band-restoration head outputs only 4*num_sources=8 values per band**, whereas the original outputs `band_width * 4 * num_sources` values — it predicts a separate complex mask for every frequency bin within the band. Our variant predicts one scalar mask per band and relies on the soft assignment matrix to spread it back.
+- **The shared band-restoration head outputs only 4*num_sources=8 values per band**, whereas the original outputs `band_width * 4 * num_sources` values - it predicts a separate complex mask for every frequency bin within the band. Our variant predicts one scalar mask per band and relies on the soft assignment matrix to spread it back.
 
 This is a massive information loss. The model went from 821K → 586K params, but the lost parameters were exactly the ones that give per-frequency-bin resolution in the mask.
 
@@ -249,7 +249,7 @@ This is a massive information loss. The model went from 821K → 586K params, bu
 
 The sigmoid-based soft assignment with `tau=1.0` creates overlapping, smooth windows. At band boundaries, frequency bins contribute to multiple bands simultaneously. This blurring:
 - Reduces the effective spectral resolution the separator sees.
-- Makes the inverse (unpooling) imprecise — mask values "leak" across band boundaries.
+- Makes the inverse (unpooling) imprecise - mask values "leak" across band boundaries.
 - The original hard split has zero leakage: each frequency bin belongs to exactly one band.
 
 ### 3. The Learnable Boundaries May Not Have Enough Gradient Signal
@@ -270,24 +270,24 @@ The in-progress runs are at epoch 20-25 out of 100. The baseline reached its bes
 
 ### Near-term (no code changes, just training)
 
-1. **Let the runs finish** — V3 (anchor+offset adaptive) shows monotonic improvement at epoch 20. Extrapolating the trend, it could reach val_loss ~ -9 to -10 by epoch 60, which would correspond to ~10.5-11 dB SI-SDRi. Still below baseline but a meaningful result for a 586K model.
+1. **Let the runs finish** - V3 (anchor+offset adaptive) shows monotonic improvement at epoch 20. Extrapolating the trend, it could reach val_loss ~ -9 to -10 by epoch 60, which would correspond to ~10.5-11 dB SI-SDRi. Still below baseline but a meaningful result for a 586K model.
 
-2. **Lower tau** — reducing `boundary_tau` from 1.0 to 0.3-0.5 would make the soft assignment sharper, closer to the original hard split, reducing blurring while keeping differentiability.
+2. **Lower tau** - reducing `boundary_tau` from 1.0 to 0.3-0.5 would make the soft assignment sharper, closer to the original hard split, reducing blurring while keeping differentiability.
 
 3. **Increase router_alpha** to 0.3-0.5 for V2/V3, giving the router more influence.
 
 ### Medium-term (architectural fixes)
 
-4. **Per-band band-split with adaptive width handling** — instead of a single shared band-split layer, use a small set of band-split groups (e.g., 4 groups for the 4 frequency regions) or use a hypernetwork that generates per-band weights conditioned on the learned band width. This would restore some of the per-band specialization.
+4. **Per-band band-split with adaptive width handling** - instead of a single shared band-split layer, use a small set of band-split groups (e.g., 4 groups for the 4 frequency regions) or use a hypernetwork that generates per-band weights conditioned on the learned band width. This would restore some of the per-band specialization.
 
-5. **Per-frequency-bin mask prediction** — instead of predicting one scalar mask per band and unpooling, predict masks at full frequency resolution. Use the soft assignment only for the **analysis** (band-split) side, but have the separator output a full `(F, T)` mask. This would eliminate the unpooling information loss.
+5. **Per-frequency-bin mask prediction** - instead of predicting one scalar mask per band and unpooling, predict masks at full frequency resolution. Use the soft assignment only for the **analysis** (band-split) side, but have the separator output a full `(F, T)` mask. This would eliminate the unpooling information loss.
 
-6. **Hybrid approach: keep hard split, add boundary fine-tuning** — use the original per-band architecture but add small learnable offsets to the integer boundary positions. Apply straight-through estimator (STE) to keep hard boundaries while allowing gradient flow. This preserves the full parameter count and per-band specialization.
+6. **Hybrid approach: keep hard split, add boundary fine-tuning** - use the original per-band architecture but add small learnable offsets to the integer boundary positions. Apply straight-through estimator (STE) to keep hard boundaries while allowing gradient flow. This preserves the full parameter count and per-band specialization.
 
-7. **Multi-resolution soft assignment** — instead of one assignment matrix, use multiple with different tau values and let the model learn to combine them. This gives both sharp and smooth views of the spectrum.
+7. **Multi-resolution soft assignment** - instead of one assignment matrix, use multiple with different tau values and let the model learn to combine them. This gives both sharp and smooth views of the spectrum.
 
 ### Long-term (research directions)
 
-8. **Frequency-domain attention** — replace the fixed/learned band split entirely with a cross-attention mechanism where the model attends to relevant frequency regions dynamically. This is more expressive but significantly more expensive.
+8. **Frequency-domain attention** - replace the fixed/learned band split entirely with a cross-attention mechanism where the model attends to relevant frequency regions dynamically. This is more expressive but significantly more expensive.
 
-9. **Two-stage training** — first train with adaptive boundaries to find optimal band positions, then freeze boundaries and switch back to the original per-band architecture with the discovered widths. Use the adaptive mechanism as an architecture search tool rather than a runtime component.
+9. **Two-stage training** - first train with adaptive boundaries to find optimal band positions, then freeze boundaries and switch back to the original per-band architecture with the discovered widths. Use the adaptive mechanism as an architecture search tool rather than a runtime component.

@@ -167,7 +167,7 @@ def main():
                 log(f"{run['name']} job {job_id} is {state}")
                 continue
 
-            # Job is gone — resubmit
+            # Job is gone - resubmit
             if job_id:
                 log(f"{run['name']} job {job_id} no longer in queue, resubmitting...")
             new_id = submit_run(run)

@@ -73,8 +73,8 @@ export WANDB_MODE="${WANDB_MODE:-online}"
 
 # ── Python venv ──
 # Two venvs live in the project dir:
-#   ./venv3_12  — built on Python 3.12 (e.g. c-005)
-#   ./venv      — built on Python 3.10 (SLURM nodes)
+#   ./venv3_12  - built on Python 3.12 (e.g. c-005)
+#   ./venv      - built on Python 3.10 (SLURM nodes)
 # Try venv3_12 first, then venv. If neither works, build ./venv for this node.
 PY=""
 for CANDIDATE in "$PWD/venv3_12/bin/python" "$PWD/venv/bin/python"; do
@@ -130,7 +130,7 @@ for v in SLURM_NTASKS SLURM_JOB_NAME SLURM_LOCALID SLURM_PROCID SLURM_NODEID SLU
 done
 export CUDA_VISIBLE_DEVICES="$SAVED_CUDA_VISIBLE_DEVICES"
 
-# ── Launch training (Lightning handles DDP spawning — no torchrun) ──
+# ── Launch training (Lightning handles DDP spawning - no torchrun) ──
 $PY audio_train.py --conf_dir "$CONFIG_FILE"
 
 echo "=== Training finished at $(date) ==="

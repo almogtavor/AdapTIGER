@@ -85,7 +85,7 @@ def main():
               f"final val: {val_sisdr[-1]:.3f} dB")
 
     ax1.set_ylabel("SI-SDR (dB) ↑")
-    ax1.set_title("TIGER Training — Learning Rate Comparison")
+    ax1.set_title("TIGER Training - Learning Rate Comparison")
     ax1.legend(loc="lower right")
     ax1.grid(True, alpha=0.3)
 

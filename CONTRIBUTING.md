@@ -31,12 +31,12 @@ HUGGINGFACE_HUB_TOKEN=your_token
 # Download all datasets (EchoSet + LRS2-2Mix + Libri2Mix)
 venv/bin/python download_datasets.py --datasets all
 
-# Download specific datasets only — already-downloaded ones are skipped automatically
+# Download specific datasets only - already-downloaded ones are skipped automatically
 venv/bin/python download_datasets.py --datasets lrs2
 venv/bin/python download_datasets.py --datasets echoset lrs2
 ```
 
-Datasets land in `DataPreProcess/{EchoSet,LRS2-2Mix,Libri2Mix}/`. Each dataset is detected by its JSON manifests — if they exist, the download is skipped.
+Datasets land in `DataPreProcess/{EchoSet,LRS2-2Mix,Libri2Mix}/`. Each dataset is detected by its JSON manifests - if they exist, the download is skipped.
 
 ## Train
 
@@ -55,7 +55,7 @@ export TMPDIR="/tmp/tiger-train-$$" && mkdir -p "$TMPDIR"
 venv/bin/python audio_train.py --conf_dir configs/tiger-echoset-8gpu.yml
 ```
 
-Do **not** use `torchrun` — Lightning handles DDP spawning automatically.
+Do **not** use `torchrun` - Lightning handles DDP spawning automatically.
 
 Checkpoints go to `Experiments/checkpoint/{exp_name}/`. Training resumes from `last.ckpt` automatically if interrupted.
 

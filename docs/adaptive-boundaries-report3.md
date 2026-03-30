@@ -5,7 +5,7 @@
 ### Round 1 (Linear Interpolation, segment=2.5s)
 | Experiment | Job | Best Val Loss | Gap vs Baseline |
 |---|---|---|---|
-| **Baseline TIGER** | 156483→157735 | **-13.2** (ep57, seg=3.0) | — |
+| **Baseline TIGER** | 156483→157735 | **-13.2** (ep57, seg=3.0) | - |
 | Adaptive Boundaries | 175222 | -12.1 (ep28) | +1.1 dB |
 | Anchor+Offset (Fixed) | 175223 | -10.9 (ep28) | +2.3 dB |
 | Anchor+Offset (Adaptive) | 175224 | -11.0 (ep25) | +2.2 dB |
@@ -37,9 +37,9 @@ return soft + (hard - soft).detach()
 
 **Why this fails:**
 
-1. **Forward/backward mismatch**: The model processes clean integer-indexed values in the forward pass, but receives gradients as if it were processing interpolated values. The gradient says "move position by dx to reduce loss" but the actual forward behavior doesn't change until the position crosses a ±0.5 integer boundary. This creates a dead zone where the optimizer gets non-zero gradients but the loss doesn't change — pure noise.
+1. **Forward/backward mismatch**: The model processes clean integer-indexed values in the forward pass, but receives gradients as if it were processing interpolated values. The gradient says "move position by dx to reduce loss" but the actual forward behavior doesn't change until the position crosses a ±0.5 integer boundary. This creates a dead zone where the optimizer gets non-zero gradients but the loss doesn't change - pure noise.
 
-2. **Router variants are worst affected**: The router produces small per-input offsets (alpha × Linear output). With alpha=0.3, typical offsets are <0.5 bins. After rounding, these offsets produce ZERO change in the forward pass. The router learns from a gradient proxy that doesn't reflect reality — it optimizes a phantom function. This explains the -1.5 and -0.4 dB results (essentially random).
+2. **Router variants are worst affected**: The router produces small per-input offsets (alpha × Linear output). With alpha=0.3, typical offsets are <0.5 bins. After rounding, these offsets produce ZERO change in the forward pass. The router learns from a gradient proxy that doesn't reflect reality - it optimizes a phantom function. This explains the -1.5 and -0.4 dB results (essentially random).
 
 3. **Scatter restoration amplifies errors**: The hard integer scatter (`scatter_add_` at rounded positions) creates gaps and collisions whenever positions shift. For the 40 width-1 bands, even a small boundary shift can leave frequency bins with zero coverage or double coverage.
 
@@ -50,7 +50,7 @@ Round 1 used pure linear interpolation for extraction:
 result = spec[:, :, floor] * (1-frac) + spec[:, :, ceil] * frac
 ```
 
-This has a genuine problem — **phase corruption** from interpolating complex-valued STFT bins with different phases. But it provides:
+This has a genuine problem - **phase corruption** from interpolating complex-valued STFT bins with different phases. But it provides:
 - **Correct gradients**: The loss function directly depends on the interpolated values, and gradients flow cleanly through the interpolation to boundary logits. The optimizer sees the true loss landscape.
 - **Smooth behavior**: Small position changes produce small output changes (no dead zones).
 - **Consistent training**: The model can learn to compensate for the interpolation artifacts.
@@ -94,7 +94,7 @@ The router variants (-10.9, -11.0) underperformed pure adaptive boundaries (-12.
 - **Changes**: Same as Method 1 + input-dependent router
 - **Flags**: `adaptive_boundaries=True, boundary_router=True, router_alpha=0.5`
 - **Extra params**: 67 + 21,574 (boundary logits + router)
-- **router_alpha=0.5** (up from 0.1/0.3) — give the router real influence
+- **router_alpha=0.5** (up from 0.1/0.3) - give the router real influence
 
 ### Method 3: Cross-Band Feature Mixing (NEW)
 - **Config**: `tiger-bandmix.yml`
@@ -158,15 +158,15 @@ All runs: 8 GPUs, segment=2.5s, batch_size=1, 100 epochs, lr=0.001
 
 2. **The overhead of any extraction/restoration modification exceeds the potential benefit from better boundaries** (~0.3 dB based on paper ablation). Methods that modify the pipeline must have near-zero overhead.
 
-3. **The best approach may be to keep TIGER's pipeline intact and add capability elsewhere** — cross-band mixing (Method 3) addresses the same problem (rigid frequency grouping) without touching the fragile extraction/restoration path.
+3. **The best approach may be to keep TIGER's pipeline intact and add capability elsewhere** - cross-band mixing (Method 3) addresses the same problem (rigid frequency grouping) without touching the fragile extraction/restoration path.
 
 ---
 
-## Round 3 Results (Early — Epochs 0-2)
+## Round 3 Results (Early - Epochs 0-2)
 
 ### Mid-round adjustments
 
-1. **Router v3 (alpha=0.5) failed within the first epoch** — per-input offsets disrupted all 67 bands from the start. Training loss at step 350 was -2.13 vs baseline -3.69 (1.5 dB gap widening). Cancelled at ~step 500.
+1. **Router v3 (alpha=0.5) failed within the first epoch** - per-input offsets disrupted all 67 bands from the start. Training loss at step 350 was -2.13 vs baseline -3.69 (1.5 dB gap widening). Cancelled at ~step 500.
 
 2. **Replaced with Router-warmup**: Same as Router v3 but with `router_warmup_epochs=10` (offsets scaled from 0→1 linearly over 10 epochs) and `router_alpha=0.3`. This lets the model learn good base features first before per-input adaptation begins.
 
@@ -185,7 +185,7 @@ All runs: 8 GPUs, segment=2.5s, batch_size=1, 100 epochs, lr=0.001
 
 | Method | Epoch 0 | Epoch 1 | Epoch 2 | vs Baseline (E2) |
 |--------|---------|---------|---------|-------------------|
-| **Baseline** | -2.109 | -3.385 | **-4.377** | — |
+| **Baseline** | -2.109 | -3.385 | **-4.377** | - |
 | Adaptive-v3 | -2.001 | -3.471 | -4.179 | +0.20 worse |
 | **BandMix** | -2.343 | -3.907 | **-4.910** | **-0.53 BETTER** |
 | Router-warmup | -1.942 | -3.610 | (killed) | -0.23 at E1 |
@@ -216,9 +216,9 @@ All runs: 6 GPUs, segment=2.5s, batch_size=1, 100 epochs, lr=0.001
 
 | Round | Extraction | Restoration | Result |
 |-------|-----------|-------------|--------|
-| 1 | Linear interp of complex | Fractional scatter | -12.1 (0.4 dB behind) — close but phase corruption |
-| 2 | STE (nearest-int forward) | Hard scatter | -8.6 (3.2 dB behind) — gaps/collisions in restoration |
-| 3 | Linear interp (reverted) | Fractional scatter | -4.18 at ep2 (0.2 dB behind) — same phase corruption as R1 |
+| 1 | Linear interp of complex | Fractional scatter | -12.1 (0.4 dB behind) - close but phase corruption |
+| 2 | STE (nearest-int forward) | Hard scatter | -8.6 (3.2 dB behind) - gaps/collisions in restoration |
+| 3 | Linear interp (reverted) | Fractional scatter | -4.18 at ep2 (0.2 dB behind) - same phase corruption as R1 |
 
 **The dilemma**: Linear interpolation provides correct gradients but corrupts phase. STE preserves phase but gives wrong gradients and breaks restoration.
 
@@ -243,9 +243,9 @@ def _resample_extract(self, spec_RI, positions):
 
 **Forward**: Always reads the exact nearest integer bin → zero phase corruption, zero magnitude loss.
 
-**Backward gradient signal**: `d(loss)/d(positions) ∝ (mag_ceil - mag_floor)` — the spectral magnitude slope between adjacent bins. Clean, smooth, phase-independent. This tells the optimizer: "shift the boundary toward whichever adjacent bin has more energy."
+**Backward gradient signal**: `d(loss)/d(positions) ∝ (mag_ceil - mag_floor)` - the spectral magnitude slope between adjacent bins. Clean, smooth, phase-independent. This tells the optimizer: "shift the boundary toward whichever adjacent bin has more energy."
 
-vs. Round 2's backward: `d(loss)/d(positions) ∝ (spec_complex_ceil - spec_complex_floor)` — dominated by arbitrary phase differences, noisy.
+vs. Round 2's backward: `d(loss)/d(positions) ∝ (spec_complex_ceil - spec_complex_floor)` - dominated by arbitrary phase differences, noisy.
 
 ### Additional Training Fixes
 
@@ -255,7 +255,7 @@ vs. Round 2's backward: `d(loss)/d(positions) ∝ (spec_complex_ceil - spec_comp
 
 3. **Reduced int_reg**: Weight 0.1 (was 1.0). Gently pulls positions toward integers for cleaner restoration without fighting boundary learning.
 
-4. **Fractional scatter restoration**: Kept from Round 1/3 — distributes estimates proportionally to floor/ceil. No gaps. Small cross-contamination at boundary bins is acceptable.
+4. **Fractional scatter restoration**: Kept from Round 1/3 - distributes estimates proportionally to floor/ceil. No gaps. Small cross-contamination at boundary bins is acceptable.
 
 ### Verification at Initialization
 

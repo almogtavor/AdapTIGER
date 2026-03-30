@@ -100,7 +100,7 @@ https://huggingface.co/spaces/fffiloni/TIGER-audio-extraction
 If you have any questions, please feel free to contact us via `tsinghua.kaili@gmail.com`.
 
 
-"With magnitudes of the prior similar to the non-prior?" — That's the problem right now. The prior (P) ranges [-320, 0] while the content signal (Q*K) ranges [-0.2, 0.2]. The prior completely drowns out the content. For the model to be input-adaptive, these should be comparable in scale.
+"With magnitudes of the prior similar to the non-prior?" - That's the problem right now. The prior (P) ranges [-320, 0] while the content signal (Q*K) ranges [-0.2, 0.2]. The prior completely drowns out the content. For the model to be input-adaptive, these should be comparable in scale.
 
 
 

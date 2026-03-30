@@ -74,6 +74,20 @@ class LightCrossAttention(nn.Module):
             return self.out_proj(out)
 
 
+class SwiGLUFFN(nn.Module):
+    """SwiGLU FFN from SFC paper (Eq. 91). Hidden dim = 2 * d_model."""
+
+    def __init__(self, d_model, hidden_dim=None):
+        super().__init__()
+        hidden_dim = hidden_dim or 2 * d_model
+        self.gate_proj = nn.Linear(d_model, hidden_dim, bias=False)
+        self.up_proj = nn.Linear(d_model, hidden_dim, bias=False)
+        self.down_proj = nn.Linear(hidden_dim, d_model, bias=False)
+
+    def forward(self, x):
+        return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+
+
 def build_position_bias(band_widths, n_freq, n_bands, n_heads):
     """Build position bias from TIGER band widths.
 
@@ -135,6 +149,8 @@ class SFCEncoder(nn.Module):
         )
         # Cross-attention: 67 queries attend to 321 frequency keys/values
         self.attn = LightCrossAttention(d_inner, n_heads)
+        # SwiGLU FFN with residual (SFC paper Eq. 91)
+        self.ffn = SwiGLUFFN(d_inner)
         # Learnable band queries
         self.queries = nn.Parameter(torch.randn(n_bands, d_inner) * 0.02)
         # Project from d_inner to separator feature dim
@@ -145,11 +161,20 @@ class SFCEncoder(nn.Module):
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
 
-        # SIGReg: anti key-collapse regularization (LeWorldModel paper)
+        # SIGReg: anti key-collapse regularization via rolling buffer.
+        # Buffer stores per-sample time-averaged attention patterns so SIGReg
+        # measures inter-sample diversity (not intra-sample temporal diversity).
         self._sigreg_loss = None
+        self._adaptivity = None
         if sigreg_config is not None:
             from .sigreg import SIGReg
             self.sigreg = SIGReg(**sigreg_config)
+            buf_size = 32
+            self.buffer_size = buf_size
+            self.register_buffer('attn_buffer',
+                                 torch.zeros(buf_size, n_heads * n_bands * n_freq))
+            self.register_buffer('buffer_ptr', torch.zeros(1, dtype=torch.long))
+            self.register_buffer('buffer_full', torch.zeros(1, dtype=torch.bool))
         else:
             self.sigreg = None
 
@@ -160,31 +185,45 @@ class SFCEncoder(nn.Module):
         Returns:
             features: (B, K, d_model, T)
         """
-        B, _, F, T = spec_RI.shape
+        B, _, Fr, T = spec_RI.shape
         # (B, 2, F, T) → (B*T, 2, F) for Conv1d along frequency
-        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, F)
+        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
         # Conv1d feature extraction: (B*T, 2, F) → (B*T, d_inner, F)
         x = self.input_proj(x)
         # (B*T, d_inner, F) → (B*T, F, d_inner)
         x = x.transpose(1, 2)
-        # Cross-attention with optional weight extraction for SIGReg
+        # Cross-attention + SIGReg on rolling buffer of per-sample attention
         if self.training and self.sigreg is not None:
             out, weights = self.attn(x, self.queries, self.pos_bias, return_weights=True)
-            # SIGReg on attention weights across time frames:
-            # weights: (B*T, n_heads, K, F) — sample time frames, flatten K*F per frame
-            n_frames = weights.shape[0]
-            n_sample = min(16, n_frames)
-            idx = torch.randperm(n_frames, device=x.device)[:n_sample]
-            # (n_sample, n_heads, K, F) → (n_sample, n_heads*K*F)
-            w_sample = weights[idx].reshape(n_sample, -1)
-            self._sigreg_loss = self.sigreg(w_sample)
-            # Cheap adaptivity proxy: std of attention weights across sampled frames
-            # weights[idx]: (n_sample, n_heads, K, F) → std over samples, mean over heads/F
-            self._adaptivity = weights[idx].std(dim=0).mean().detach()
+            # weights: (B*T, n_heads, K, F)
+            # Average over time → per-sample attention pattern
+            per_sample = weights.view(B, T, *weights.shape[1:]).mean(dim=1)  # (B, H, K, F)
+            per_sample_flat = per_sample.reshape(B, -1)  # (B, H*K*F)
+
+            # SIGReg on current sample + buffer of recent samples
+            ptr = int(self.buffer_ptr)
+            buf_len = self.buffer_size if self.buffer_full else ptr
+            if buf_len >= 4:
+                z = torch.cat([per_sample_flat,
+                               self.attn_buffer[:buf_len].detach()], dim=0)
+                self._sigreg_loss = self.sigreg(z)
+            else:
+                self._sigreg_loss = None
+
+            # Update buffer (detached)
+            self.attn_buffer[ptr] = per_sample_flat[0].detach()
+            self.buffer_ptr = (self.buffer_ptr + 1) % self.buffer_size
+            if int(self.buffer_ptr) == 0:
+                self.buffer_full.fill_(True)
+
+            # Adaptivity proxy: std across sampled time frames
+            self._adaptivity = weights.std(dim=0).mean().detach()
         else:
             out = self.attn(x, self.queries, self.pos_bias)
             self._sigreg_loss = None
             self._adaptivity = None
+        # SwiGLU FFN with residual (paper Eq. 91: Z = FFN(Z) + Z)
+        out = self.ffn(out) + out
         # Project to d_model: (B*T, K, d_model)
         out = self.output_proj(out)
         # Reshape to separator format: (B, K, d_model, T)
@@ -215,6 +254,8 @@ class SFCDecoder(nn.Module):
         )
         # Cross-attention: 321 freq queries attend to 67 band keys/values
         self.attn = LightCrossAttention(d_inner, n_heads)
+        # SwiGLU FFN with residual (SFC paper Eq. 91)
+        self.ffn = SwiGLUFFN(d_inner)
         # Learnable frequency queries
         self.queries = nn.Parameter(torch.randn(n_freq, d_inner) * 0.02)
         # Project to mask: 4 = 2 (mag/gate sigmoid) × 2 (real/imag)
@@ -240,6 +281,8 @@ class SFCDecoder(nn.Module):
         x = self.input_proj(x)
         # Cross-attention: (B*T, F, d_inner)
         out = self.attn(x, self.queries, self.pos_bias)
+        # SwiGLU FFN with residual (paper Eq. 91)
+        out = self.ffn(out) + out
         # Project to masks: (B*T, F, num_sources*4)
         out = self.output_proj(out)
         # Reshape: (B, T, F, num_sources*4) → (B, num_sources*4, F, T)

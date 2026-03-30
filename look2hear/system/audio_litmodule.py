@@ -234,7 +234,7 @@ class AudioLightningModule(pl.LightningModule):
         for sched in self.scheduler:
             if not isinstance(sched, dict):
                 if isinstance(sched, ReduceLROnPlateau) and check_val_n > 1:
-                    # Don't give to Lightning — we'll step it manually
+                    # Don't give to Lightning - we'll step it manually
                     self._manual_plateau_scheduler = sched
                     continue
                 if isinstance(sched, ReduceLROnPlateau):

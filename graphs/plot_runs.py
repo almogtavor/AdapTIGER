@@ -52,7 +52,7 @@ for job_id, label in jobs.items():
 
 ax.set_xlabel('Epoch', fontsize=13)
 ax.set_ylabel('Validation Loss (neg SI-SDR, lower = better)', fontsize=13)
-ax.set_title('TIGER Adaptive Boundaries — Round 3b Training Curves', fontsize=14, fontweight='bold')
+ax.set_title('TIGER Adaptive Boundaries - Round 3b Training Curves', fontsize=14, fontweight='bold')
 ax.legend(fontsize=11, loc='upper right')
 ax.grid(True, alpha=0.3)
 ax.invert_yaxis()  # more negative = better, so invert so "better" is up

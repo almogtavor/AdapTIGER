@@ -16,7 +16,8 @@
       "Bash(grep [TRAIN].*epoch.*done /home/yandex/APDL2526a/almogt/TIGER-plus/logs/train.156483.log)",
       "Bash(grep [TRAIN].*epoch.*done /home/yandex/APDL2526a/almogt/TIGER-plus/logs/train.177909.log)",
       "Bash(squeue -u $USER --format=\"%.10i %.10P %.12j %.8u %.2t %.10M %.6D %R\")",
-      "Bash(for j:*)"
+      "Bash(for j:*)",
+      "Bash(CONFIG_FILE=configs/tiger-sfc-v11-3s.yml sbatch /home/yandex/APDL2526a/almogt/TIGER-plus/train.slurm)"
     ]
   }
 }

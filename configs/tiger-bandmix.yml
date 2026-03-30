@@ -1,7 +1,7 @@
 # Method 3: Cross-Band Feature Mixing (NEW approach)
-# Keeps original hard band split entirely — zero extraction/restoration changes
+# Keeps original hard band split entirely - zero extraction/restoration changes
 # Adds lightweight learned cross-band mixing (201 params) before separator
-# Identity-initialized — provably starts identical to baseline TIGER
+# Identity-initialized - provably starts identical to baseline TIGER
 audionet:
   audionet_name: TIGER
   audionet_config:

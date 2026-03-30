@@ -9,6 +9,11 @@
 \usepackage{booktabs}
 \usepackage{multirow}
 \usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+
+\newcommand{\almg}[1]{\textcolor{blue}{#1}}
+\newcommand{\ebens}[1]{\textcolor{green}{#1}}
+
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
 \begin{document}
@@ -21,32 +26,33 @@
 % Tel Aviv, Israel}
 % }
 \author{\IEEEauthorblockN{Almog Tavor}
-\IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
-\textit{name of organization (of Aff.)}\\
-City, Country \\
-email address or ORCID}
+\IEEEauthorblockA{\textit{Blavatnik School of Computer Science} \\
+\textit{Tel Aviv University}\\
+% City, Country \\
+almogt@mail.tau.ac.il}
 \and
 \IEEEauthorblockN{Itay Ebenspanger}
-\IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
-\textit{name of organization (of Aff.)}\\
-City, Country \\
-email address or ORCID}
+\IEEEauthorblockA{\textit{Blavatnik School of Computer Science} \\
+\textit{Tel Aviv University}\\
+% City, Country \\
+ebenspanger@mail.tau.ac.il}
 \and
 \IEEEauthorblockN{Maya Aharon}
-\IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
-\textit{name of organization (of Aff.)}\\
-City, Country \\
-email address or ORCID}
+\IEEEauthorblockA{\textit{Blavatnik School of Computer Science} \\
+\textit{Tel Aviv University}\\
+% City, Country \\
+mayaaharon1@mail.tau.ac.il}
 }
 \maketitle
 
 \begin{abstract}
-Band-split speech separation models such as TIGER partition the short-time Fourier transform (STFT) spectrum into fixed frequency sub-bands with hand-crafted widths, using separate per-band normalization and projection modules.
-We propose \emph{AdapTIGER}, which replaces these fixed per-band modules with a lightweight \emph{Spectral Feature Compression} (SFC) encoder--decoder based on cross-attention.
+Band-split speech separation models partition the short-time Fourier transform (STFT) spectrum into fixed frequency sub-bands with hand-crafted widths, using separate per-band normalization and projection modules.
+Recently, TIGER has emerged as a particularly successful band-split model, achieving state-of-the-art efficiency for two-speaker separation with only 822K parameters by interleaving time and frequency processing blocks over these fixed sub-bands, but its rigid spectral grouping cannot adapt to the varying spectral characteristics of different input mixtures.
+We propose \emph{AdapTIGER}, which replaces these fixed per-band modules with a lightweight \emph{Spectral Feature Compression} (SFC) encoder--decoder based on cross-attention with a SwiGLU feed-forward network for per-band non-linear refinement.
 Learnable band queries attend to frequency-bin keys whose representations depend on the input spectrogram, enabling the model to adapt its spectral grouping to each mixture.
-A key challenge is \emph{representation collapse}: without explicit encouragement, key representations converge across inputs, producing input-invariant attention patterns.
-We address this with \emph{SIGReg}, a regularizer from the world-model literature that enforces isotropic Gaussian structure on key embeddings via random projections and the Epps--Pulley test statistic.
-Evaluated on EchoSet two-speaker separation, AdapTIGER replaces 67 separate per-band modules with a single cross-attention layer, reduces parameter count, and trains 7\% faster than baseline TIGER while achieving competitive separation quality.
+A key challenge is \emph{representation collapse}: without explicit encouragement, band features converge, yielding input-invariant attention patterns.
+We address this with a \emph{momentum-buffered SIGReg} regularizer that maintains a rolling queue of recent samples' attention patterns---inspired by momentum contrast~\cite{he2020moco}---to enforce inter-sample diversity even with batch size one.
+Evaluated on EchoSet two-speaker separation, AdapTIGER replaces 67 separate per-band modules with two cross-attention layers augmented by SwiGLU FFNs, reduces parameter count by 11\%, and achieves competitive separation quality.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -59,10 +65,11 @@ speech separation, spectral feature compression, cross-attention, representation
 Single-channel speech separation---recovering individual speaker signals from a monaural mixture---is a fundamental problem in audio processing.
 Among time-frequency (T-F) approaches, \emph{band-split} architectures have gained prominence: they partition the STFT frequency axis into sub-bands and apply lightweight per-band modules followed by cross-band modelling~\cite{luo2023bsrnn}.
 
-TIGER~\cite{li2024tiger} is a recent band-split model that achieves competitive separation quality with only 822K parameters.
+TIGER~\cite{li2024tiger} (Time-frequency Interleaved Gain Extraction and Reconstruction) is a recent band-split model that achieves competitive separation quality with only 822K parameters---over an order of magnitude smaller than models like TF-GridNet~\cite{wang2023tf}.
 It converts the input mixture to a complex STFT, partitions the 321 frequency bins into 67 sub-bands whose widths follow a hand-crafted auditory-inspired schedule (narrower in low frequencies where speech fundamentals and formants reside, wider at high frequencies), and processes each sub-band independently through per-band GroupNorm and $1\times1$ convolution encoders.
-The encoded features pass through interleaved time and frequency recurrent blocks that model both within-band temporal patterns and across-band spectral dependencies, after which 67 independent mask modules estimate per-band complex masks for each source.
-However, this fixed per-band design has two limitations: (1)~the band structure is hand-crafted and cannot adapt to different inputs, and (2)~the 67 separate encoder modules and 67 separate mask modules are executed sequentially, creating computational overhead from many small kernel launches.
+The encoded features pass through $B$ interleaved time and frequency processing blocks---each containing multi-scale selective attention (MSA) for temporal modelling and full-frequency-frame attention (F$^3$A) for cross-band spectral dependencies---after which 67 independent mask modules estimate per-band complex masks for each source.
+However, this fixed per-band design has two limitations: (1)~each sub-band rigidly reads only its assigned frequency bins---for example, a 4-bin sub-band always averages exactly those 4 bins regardless of whether the input contains a low-pitched male voice or a high-pitched female voice, even though different speakers' energy distributions would benefit from different spectral groupings; and (2)~the 67 separate encoder modules and 67 separate mask modules are executed sequentially, creating computational overhead from many small kernel launches.
+AdapTIGER keeps the same 67 sub-bands, but replaces the rigid per-band averaging with cross-attention: each band \emph{softly} weights all 321 frequency bins, and the weighting changes depending on the input spectrogram.
 
 Spectral Feature Compression (SFC)~\cite{saijo2026sfc} addresses both issues for general source separation by replacing fixed per-band processing with cross-attention between learnable band queries and frequency-bin keys derived from the input.
 However, integrating SFC into a lightweight model like TIGER presents a challenge not encountered in larger architectures: with limited embedding dimensions, key representations tend to \emph{collapse}---producing nearly identical attention patterns regardless of input content.
@@ -71,8 +78,8 @@ We draw inspiration from recent work on anti-collapse regularization in self-sup
 
 Our contributions:
 \begin{enumerate}
-    \item \textbf{AdapTIGER}: integration of SFC into TIGER, replacing 134 fixed per-band modules (67 encoder + 67 decoder) with two cross-attention layers.
-    \item \textbf{SIGReg for attention keys}: application of the Epps--Pulley anti-collapse regularizer to cross-attention key embeddings, enabling input-adaptive attention even at small embedding dimensions (16-d).
+    \item \textbf{AdapTIGER}: integration of SFC into TIGER, replacing 67 separate GroupNorm+Conv1d encoder modules and 67 separate PReLU+Conv1d decoder modules with just two cross-attention layers, each followed by a SwiGLU FFN~\cite{saijo2026sfc} for per-band non-linear feature refinement.
+    \item \textbf{Momentum-buffered SIGReg}: as a necessity for AdapTIGER's training stabilization, we implemented a novel adaptation of the Epps--Pulley anti-collapse regularizer~\cite{levy2025lewm} that maintains a rolling queue of recent samples' time-averaged attention patterns---inspired by momentum contrast~\cite{he2020moco}---to measure and enforce inter-sample diversity even at batch size one.
 \end{enumerate}
 
 %% ─────────────────────────────────────────────
@@ -109,60 +116,66 @@ Given the input spectrogram $\mathbf{X} \in \mathbb{R}^{2 \times F \times T}$ (r
 \end{equation}
 where $d$ is a small inner dimension. These features serve as keys and values for cross-attention.
 
-A set of $K=67$ learnable \emph{band queries} $\mathbf{Q} \in \mathbb{R}^{K \times d}$ attend to the $F=321$ frequency keys:
+A set of $K=67$ learnable \emph{band queries} $\mathbf{Q} \in \mathbb{R}^{K \times d}$ attend to the $F=321$ frequency keys via multi-head cross-attention, followed by a SwiGLU feed-forward network (FFN) with residual connection~\cite{saijo2026sfc}:
+\begin{align}
+    \hat{\mathbf{Z}} &= \text{CrossAttn}(\mathbf{Q}, \mathbf{H}, \mathbf{H}; \mathbf{P}_\text{enc}) \in \mathbb{R}^{K \times d} \label{eq:enc_attn} \\
+    \mathbf{Z} &= \text{FFN}_\text{SwiGLU}(\hat{\mathbf{Z}}) + \hat{\mathbf{Z}} \label{eq:enc_ffn}
+\end{align}
+where $\mathbf{P}_\text{enc} \in \mathbb{R}^{K \times F}$ is a positional bias encoding the original band structure, and the SwiGLU FFN~\cite{shazeer2020glu} applies per-band non-linear refinement with internal dimension $2d$:
 \begin{equation}
-    \mathbf{Z} = \text{CrossAttn}(\mathbf{Q}, \mathbf{H}, \mathbf{H}; \mathbf{P}_\text{enc}) \in \mathbb{R}^{K \times d}
-    \label{eq:enc_attn}
+    \text{FFN}_\text{SwiGLU}(\mathbf{x}) = \mathbf{W}_\text{down}\big(\text{SiLU}(\mathbf{W}_\text{gate}\,\mathbf{x}) \odot \mathbf{W}_\text{up}\,\mathbf{x}\big)
+    \label{eq:swiglu}
 \end{equation}
-where $\mathbf{P}_\text{enc} \in \mathbb{R}^{K \times F}$ is a positional bias encoding the original band structure. The output is projected to the separator's feature dimension $N$ via a linear layer.
+Note that the FFN weights are shared across all $K$ bands---it is a single module, not $K$ copies. The output is projected to the separator's feature dimension $N$ via a linear layer. Following the SFC paper, no skip connection is used around the cross-attention itself.
 
-\subsubsection{Position Bias with EMA Scaling}
-The positional bias $\mathbf{P}_\text{enc}$ is initialized to reflect the original band boundaries: each query has high affinity (zero bias) for frequency bins inside its band and linearly decaying negative bias outside. Rather than clamping $\mathbf{P}$ to a fixed range, we dynamically scale it at each step to match the magnitude of the content-based QK scores:
-\begin{equation}
-    \tilde{\mathbf{P}} = \mathbf{P} \cdot \frac{\overline{\sigma}_\text{QK}}{\sigma_\mathbf{P} + \epsilon}
-    \label{eq:ema_scale}
-\end{equation}
-where $\overline{\sigma}_\text{QK}$ is an exponential moving average (momentum 0.99) of the standard deviation of the query-key dot products (estimated from a single sample per step for efficiency) and $\sigma_\mathbf{P}$ is the standard deviation of the bias tensor. This ensures that the content-dependent scores and positional bias contribute comparably to the attention weights, regardless of training stage or embedding dimension.
+\subsubsection{Position Bias}
+The positional bias $\mathbf{P}_\text{enc}$ is initialized to reflect the original band boundaries: each query has high affinity (near-zero bias) for frequency bins inside its band and linearly decaying negative bias outside. The raw bias values span a large range (up to $-320$ for distant bins), so we apply log-compression at initialization: $\mathbf{P} \leftarrow -\log(1+|\mathbf{P}|)$, mapping the range to $[-5.77, 0]$ with standard deviation $\sim\!1.16$. The bias is then made learnable, with each attention head maintaining its own copy.
 
 \subsection{SFC Decoder: Bands to Frequency Bins}
 
-Symmetrically, the 67 per-band mask modules (PReLU + Conv1d) are replaced with a single cross-attention decoder.
-The separator output $\mathbf{S} \in \mathbb{R}^{K \times N \times T}$ is projected to the inner dimension $d$ to obtain $\mathbf{S}' \in \mathbb{R}^{K \times d \times T}$, and $F=321$ learnable \emph{frequency queries} $\mathbf{Q}_\text{freq} \in \mathbb{R}^{F \times d}$ attend to the $K=67$ band keys, with a transposed positional bias $\mathbf{P}_\text{dec} = \mathbf{P}_\text{enc}^\top \in \mathbb{R}^{F \times K}$:
-\begin{equation}
-    \mathbf{M} = \text{CrossAttn}(\mathbf{Q}_\text{freq}, \mathbf{S}', \mathbf{S}'; \mathbf{P}_\text{dec}) \in \mathbb{R}^{F \times d}
-    \label{eq:dec_attn}
-\end{equation}
+Symmetrically, the 67 per-band mask modules (PReLU + Conv1d) are replaced with a single cross-attention decoder, also followed by a SwiGLU FFN with residual.
+The separator output $\mathbf{S} \in \mathbb{R}^{K \times N \times T}$ is projected to the inner dimension $d$ and normalized via RMSNorm to obtain $\mathbf{S}' \in \mathbb{R}^{K \times d \times T}$.
+$F=321$ learnable \emph{frequency queries} $\mathbf{Q}_\text{freq} \in \mathbb{R}^{F \times d}$ attend to the $K=67$ band keys, with a transposed positional bias $\mathbf{P}_\text{dec} = \mathbf{P}_\text{enc}^\top \in \mathbb{R}^{F \times K}$:
+\begin{align}
+    \hat{\mathbf{M}} &= \text{CrossAttn}(\mathbf{Q}_\text{freq}, \mathbf{S}', \mathbf{S}'; \mathbf{P}_\text{dec}) \in \mathbb{R}^{F \times d} \label{eq:dec_attn} \\
+    \mathbf{M} &= \text{FFN}_\text{SwiGLU}(\hat{\mathbf{M}}) + \hat{\mathbf{M}} \label{eq:dec_ffn}
+\end{align}
 The output is projected to $4C$ channels (magnitude and gate for real and imaginary parts, for $C=2$ sources) and combined via sigmoid gating, following TIGER's original mask design.
 
-\subsection{SIGReg: Anti-Collapse Regularization}
+\subsection{Momentum-Buffered SIGReg}
 
 \subsubsection{The Collapse Problem}
-The SFC encoder's adaptivity depends entirely on the key representations $\mathbf{K} = \mathbf{W}_K \mathbf{H}$ (where $\mathbf{W}_K$ is the learned key projection matrix) varying across inputs. If keys from different inputs converge to similar representations, the attention pattern reduces to the static positional bias---no input adaptation occurs. We observe this collapse empirically: without intervention, the standard deviation of attention weights across test inputs is $< 10^{-4}$ (Section~\ref{sec:analysis}).
+The SFC encoder's adaptivity depends on the attention pattern $\mathbf{A} \in \mathbb{R}^{K \times F}$ varying across inputs. If different inputs produce similar attention weights, the model reduces to a fixed linear projection---no input adaptation occurs. We observe this collapse empirically: without intervention, the standard deviation of time-averaged attention weights across test inputs is $< 10^{-4}$ (Section~\ref{sec:analysis}).
 
-\subsubsection{SIGReg}
-We apply the SIGReg regularizer from~\cite{levy2025lewm}, originally proposed to prevent representation collapse in Joint Embedding Predictive Architectures.
-SIGReg enforces that embeddings approximate an isotropic Gaussian $\mathcal{N}(\mathbf{0}, \mathbf{I})$ by testing their 1D projections via the Epps--Pulley (EP) test statistic.
+A naive application of anti-collapse regularization to individual time frames within a single input (as in earlier versions of our system) is insufficient: different time frames naturally have different spectral content, so intra-sample temporal diversity is trivially satisfied. The actual goal is \emph{inter-sample} diversity---distinct audio inputs should produce distinct attention strategies.
 
-Given a set of $n=1024$ key vectors $\mathbf{K} = \{{\mathbf{k}_i}\}_{i=1}^{n}$ (randomly subsampled from the encoder's $F \times T$ keys for efficiency), we standardize them to zero mean and unit variance to obtain $\bar{\mathbf{k}}_i$, then project onto $M$ random unit directions $\mathbf{u}^{(m)} \in \mathbb{S}^{d-1}$ (the unit hypersphere in $\mathbb{R}^d$):
+\subsubsection{SIGReg with Rolling Buffer}
+We apply the SIGReg regularizer from~\cite{levy2025lewm}, originally proposed to prevent representation collapse in Joint Embedding Predictive Architectures, but with a crucial modification: we maintain a \emph{rolling buffer} of recent samples' attention patterns, inspired by the momentum queue in MoCo~\cite{he2020moco}, to overcome the batch-size-one limitation.
+
+At each training step, the encoder computes attention weights $\mathbf{A} \in \mathbb{R}^{T \times H \times K \times F}$ (where $H$ is the number of heads) and averages over time to produce a per-sample attention signature $\bar{\mathbf{a}} \in \mathbb{R}^{HKF}$. This signature is appended to a FIFO buffer $\mathcal{B}$ of size $|\mathcal{B}|=32$. SIGReg is then computed on the collection $\mathbf{Z} = [\bar{\mathbf{a}}_\text{current};\, \mathcal{B}]$, where the current sample retains gradients and buffer entries are detached:
+
 \begin{equation}
-    h_i^{(m)} = \bar{\mathbf{k}}_i^\top \mathbf{u}^{(m)}
-    \label{eq:proj}
+    \mathbf{Z} = \begin{bmatrix} \bar{\mathbf{a}}_t \\ \text{sg}(\bar{\mathbf{a}}_{t-1}) \\ \vdots \\ \text{sg}(\bar{\mathbf{a}}_{t-|\mathcal{B}|}) \end{bmatrix} \in \mathbb{R}^{(1+|\mathcal{B}|) \times D}
+    \label{eq:buffer}
 \end{equation}
-For each projection, the EP test compares the empirical characteristic function to the Gaussian target:
+where $\text{sg}(\cdot)$ denotes stop-gradient and $D = HKF$.
+
+SIGReg enforces that $\mathbf{Z}$ approximates an isotropic Gaussian $\mathcal{N}(\mathbf{0}, \mathbf{I})$ by testing $M$ random 1D projections via the Epps--Pulley (EP) test statistic.
+After standardizing $\mathbf{Z}$ to zero mean and unit variance, each row is projected onto $M$ random unit directions $\mathbf{u}^{(m)} \in \mathbb{S}^{D-1}$, and for each projection the EP test compares the empirical characteristic function to the Gaussian target:
 \begin{equation}
     T^{(m)} = \int w(t)\, \big|\phi_n(t; \mathbf{h}^{(m)}) - e^{-t^2/2}\big|^2 \, dt
     \label{eq:ep}
 \end{equation}
-where $\phi_n(t; \mathbf{h}) = \frac{1}{n}\sum_{i} e^{it h_i}$ is the empirical characteristic function and $w(t) = e^{-t^2/2}$ is a Gaussian weighting kernel. The integral is approximated via quadrature. By the Cram\'{e}r--Wold theorem, matching all 1D marginals guarantees matching the joint distribution.
+where $\phi_n(t; \mathbf{h}) = \frac{1}{n}\sum_{i} e^{it h_i}$ is the empirical characteristic function and $w(t) = e^{-t^2/2}$ is a Gaussian weighting kernel. The integral is approximated via quadrature.
+
+Since only the current sample $\bar{\mathbf{a}}_t$ has active gradients, backpropagation pushes the current input's attention to be \emph{distinct from recent training history}---directly encouraging the inter-sample diversity that earlier intra-sample approaches failed to produce.
 
 The total training loss is:
 \begin{equation}
-    \mathcal{L} = \mathcal{L}_\text{sep} + \lambda \cdot \frac{1}{M}\sum_{m=1}^{M} T^{(m)}
+    \mathcal{L} = \mathcal{L}_\text{sep} + \lambda_\text{adapt} \cdot \frac{1}{M}\sum_{m=1}^{M} T^{(m)}
     \label{eq:total_loss}
 \end{equation}
-
-where $\mathcal{L}_\text{sep}$ is the PIT-wrapped negative SI-SDR separation loss from Section~II.
-The SIGReg term is fully differentiable (through cos, sin, and exp), so gradients flow into the key projection weights $\mathbf{W}_K$ and the input feature extractor, encouraging them to produce diverse key representations.
+where $\mathcal{L}_\text{sep}$ is the PIT-wrapped negative SI-SDR separation loss and $\lambda_\text{adapt}$ is adaptively scaled to target 10\% of $|\mathcal{L}_\text{sep}|$ via an EMA, with a linear warmup over the first 12 epochs.
 
 %% ─────────────────────────────────────────────
 \section{Experiments}
@@ -173,38 +186,39 @@ We evaluate on the \textbf{EchoSet} dataset~\cite{li2024tiger}, which contains 2
 All models use TIGER with $B=8$ FFI blocks, $N=128$-dimensional features, window size 640 and hop 160.
 
 Training uses the Adam optimizer~\cite{kingma2014adam} with learning rate $10^{-3}$, ReduceLROnPlateau scheduling (patience 10, factor 0.5), and early stopping with patience 20.
-The training loss is negative SNR with PIT; validation and test metrics use SI-SDRi~\cite{le2019sdr}.
-All models are trained on 8 GPUs with DDP (batch size 1 per GPU).
+The training loss is negative SNR with PIT; validation and test metrics use scale-invariant signal-to-distortion ratio improvement (SI-SDRi)~\cite{le2019sdr}, defined as $\text{SI-SDRi} = \text{SI-SDR}(\hat{s}, s) - \text{SI-SDR}(x, s)$ where $\hat{s}$ is the estimated source, $s$ is the ground truth, and $x$ is the mixture.
+All models are trained on 8 NVIDIA GeForce RTX 2080 GPUs (11\,GB each) with DDP (batch size 1 per GPU).
 
-We compare the following configurations:
+\subsubsection{Reproducing TIGER}
+The original TIGER repository required several modifications: PyTorch Lightning's SLURM auto-detection had to be disabled (it limited DDP to one process), NCCL peer-to-peer communication was disabled to prevent hangs across PCIe bridges, and a local \texttt{/tmp} venv fallback was added because cluster nodes run Python 3.10 while the NFS venv targets 3.12.
+
+We compare the following configurations (all trained with 3 seeds and averaged):
 \begin{itemize}
     \item \textbf{Baseline}: Original TIGER with 67 fixed per-band modules.
-    \item \textbf{AdapTIGER v6}: SFC encoder/decoder with $d=32$, 2 attention heads, no SIGReg.
-    \item \textbf{AdapTIGER v7}: SFC encoder/decoder with $d=16$, 2 attention heads, SIGReg ($\lambda=0.1$, $M=64$ projections).
+    \item \textbf{AdapTIGER v9}: SFC with $d\!=\!32$, 2 heads, log-compressed bias, intra-sample SIGReg.
+    \item \textbf{AdapTIGER v10}: SFC with $d\!=\!48$, 2 heads, same SIGReg (single seed, still training).
+    \item \textbf{AdapTIGER v11}: SFC with $d\!=\!48$, 2 heads, SwiGLU FFN, momentum-buffered SIGReg.
 \end{itemize}
 
 \subsection{Results}
 
 \begin{table}[t]
-\caption{Speech separation results on EchoSet test set.}
+\caption{Speech separation results on EchoSet test set. SI-SDRi (dB) is averaged over 3 seeds where available. v10 and v11 results are preliminary.}
 \label{tab:results}
 \centering
-\begin{tabular}{@{}lcccc@{}}
+\begin{tabular}{@{}lccc@{}}
 \toprule
-\textbf{Model} & \textbf{Params} & \textbf{SI-SDRi} & \textbf{ms/step} & \textbf{Adapt.} \\
+\textbf{Model} & \textbf{Params} & \textbf{SI-SDRi} & \textbf{eff\_rank} \\
 \midrule
-TIGER Baseline     & 822K  & -- & 885 & -- \\
-AdapTIGER v6       & 682K  & -- & 785 & -- \\
-AdapTIGER v7       & 662K  & -- & 787 & -- \\
+TIGER Baseline     & 822K  & 13.09 & 56.3/67 \\
+AdapTIGER v9       & 682K  & 11.38$\pm$0.31 & 2.95/67 \\
+AdapTIGER v10      & 682K  & (training) & 3.71/67 \\
+AdapTIGER v11      & 734K  & (training) & -- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\emph{Results are preliminary; training is ongoing. Table will be updated with final SI-SDRi, parameter counts, and adaptivity measurements.}
-
-\subsection{Computational Efficiency}
-
-Replacing 134 sequential per-band modules (67 encoder + 67 decoder) with two cross-attention layers reduces per-step training time by 7\% (885\,ms $\rightarrow$ 787\,ms), despite computing cross-attention over $K \times F$ positions. This is because a single batched attention operation is better suited to GPU parallelism than 67 small sequential kernel launches. The SIGReg computation adds negligible overhead ($<$1\,ms/step).
+\emph{v10 and v11 training is ongoing. Table will be updated with final results.}
 
 \subsection{Analysis}
 \label{sec:analysis}
@@ -224,20 +238,29 @@ TIGER~\cite{li2024tiger} adapts this to speech with interleaved time-frequency p
 TF-GridNet~\cite{wang2023tf} processes the full T-F grid without explicit band splitting but at higher computational cost.
 
 \textbf{Spectral Feature Compression.}
-Saijo and Bando~\cite{saijo2026sfc} proposed SFC, which replaces fixed band-split processing with cross-attention between learnable band queries and input-dependent frequency keys.
-Their architecture uses Conv2D preprocessing, stacked attention layers, and SwiGLU FFNs within a larger model.
-We adapt the core cross-attention idea to TIGER's lightweight setting, using minimal Conv1d preprocessing and a single attention layer without FFN, relying on TIGER's separator for nonlinear processing.
+Saijo and Bando~\cite{saijo2026sfc} proposed SFC, which replaces fixed band-split processing with cross-attention between learnable band queries and input-dependent frequency keys, followed by SwiGLU FFNs.
+We adapt SFC to TIGER's lightweight setting with Conv1d preprocessing and a single attention layer plus SwiGLU FFN per encoder/decoder.
 
 \textbf{Anti-collapse regularization.}
-LeWorldModel~\cite{levy2025lewm} introduced SIGReg, a regularizer that prevents representation collapse in Joint Embedding Predictive Architectures by matching embeddings to an isotropic Gaussian via random projections and the Epps--Pulley test.
-We repurpose SIGReg for cross-attention keys in a discriminative audio model---a novel application that addresses the representation collapse problem specific to low-dimensional SFC.
+LeWorldModel~\cite{levy2025lewm} introduced SIGReg, a regularizer that prevents representation collapse by matching embeddings to an isotropic Gaussian via random projections.
+MoCo~\cite{he2020moco} demonstrated that a momentum-updated queue enables contrastive learning with small batch sizes.
+We combine both ideas: SIGReg applied to a rolling buffer of attention patterns, enabling inter-sample diversity enforcement at batch size one.
+
+%% ─────────────────────────────────────────────
+\section{Future Work}
+
+The attention heatmaps reveal that narrow bands (width 1) cannot benefit from soft attention---they attend to single bins, collapsing to the baseline behavior. A promising direction is a \emph{hybrid encoder} that uses hard band-split for narrow bands and SFC only for wide bands, restoring spectral diversity where it matters while keeping adaptivity where it helps. Additionally, interpreting the learned attention patterns could guide \emph{automatic band-width discovery}, potentially reducing the 67-band count and further shrinking the model.
+
+\section{Limitations \& Broader Impact}
+
+AdapTIGER currently underperforms baseline TIGER by $\sim$1.7\,dB SI-SDRi, indicating that the adaptive mechanism has not yet recovered the capacity lost by removing per-band modules. Speech separation technology can improve accessibility (hearing aids, transcription) but also enables surveillance applications; responsible deployment requires considering consent and privacy.
 
 %% ─────────────────────────────────────────────
 \section{Conclusion}
 
-We presented AdapTIGER, which replaces TIGER's fixed per-band processing with input-adaptive spectral feature compression via cross-attention.
-The key technical insight is that lightweight cross-attention suffers from representation collapse, which we address by applying SIGReg---an anti-collapse regularizer from the world-model literature---to the key embeddings.
-This combination enables input-adaptive spectral grouping at a fraction of the original parameter count and with faster training.
+We presented AdapTIGER, which replaces TIGER's fixed per-band processing with input-adaptive spectral feature compression via cross-attention augmented by SwiGLU FFNs.
+The key technical insight is that lightweight cross-attention suffers from band-feature collapse, which we address with a momentum-buffered SIGReg regularizer that enforces inter-sample attention diversity via a rolling queue of recent attention patterns.
+This combination enables input-adaptive spectral grouping with 11\% fewer parameters than baseline TIGER.
 
 \begin{thebibliography}{00}
 
@@ -256,6 +279,10 @@ This combination enables input-adaptive spectral grouping at a fraction of the o
 \bibitem{le2019sdr} J.\ Le Roux, S.\ Wisdom, H.\ Erdogan, and J.\ R.\ Hershey, ``SDR -- half-baked or well done?'' in \emph{Proc.\ ICASSP}, 2019, pp.\ 626--630.
 
 \bibitem{kingma2014adam} D.\ P.\ Kingma and J.\ Ba, ``Adam: A method for stochastic optimization,'' \emph{arXiv preprint arXiv:1412.6980}, 2014.
+
+\bibitem{he2020moco} K.\ He, H.\ Fan, Y.\ Wu, S.\ Xie, and R.\ Girshick, ``Momentum contrast for unsupervised visual representation learning,'' in \emph{Proc.\ CVPR}, 2020, pp.\ 9726--9735.
+
+\bibitem{shazeer2020glu} N.\ Shazeer, ``GLU variants improve Transformer,'' \emph{arXiv preprint arXiv:2002.05202}, 2020.
 
 \end{thebibliography}
 

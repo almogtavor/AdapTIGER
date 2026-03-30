@@ -4,7 +4,7 @@
 
 | Experiment | Job | Epochs Done | Best Val Loss | Gap vs Baseline |
 |---|---|---|---|---|
-| **Regular TIGER** (baseline) | 156483→157735 | 57 | **-13.2** | — |
+| **Regular TIGER** (baseline) | 156483→157735 | 57 | **-13.2** | - |
 | Adaptive Boundaries | 175222 | 28 | -12.1 | +1.1 dB |
 | Anchor+Offset (Fixed) | 175223 | 28 | -10.9 | +2.3 dB |
 | Anchor+Offset (Adaptive) | 175224 | 25 | -11.0 | +2.2 dB |
@@ -31,15 +31,15 @@ The corruption is systematic: every fractional position introduces phase distort
 
 ### 2. Lossy Scatter-Add Restoration (~0.3–0.5 dB)
 
-The round-1 restoration used `scatter_add` with fractional weights — the adjoint of extraction, not its inverse. Multiple bands contributed fractionally to the same frequency bin. The baseline's hard split has a perfect inverse (concatenation).
+The round-1 restoration used `scatter_add` with fractional weights - the adjoint of extraction, not its inverse. Multiple bands contributed fractionally to the same frequency bin. The baseline's hard split has a perfect inverse (concatenation).
 
 ### 3. Router Alpha Too Conservative (~1.0 dB for router variants)
 
-With `alpha=0.1`, the router offsets were tiny perturbations — a fraction of a frequency bin after softplus and normalization. The router added overhead and noise without meaningful adaptation, explaining why the two router variants (-10.9, -11.0) were worse than pure Adaptive Boundaries (-12.1).
+With `alpha=0.1`, the router offsets were tiny perturbations - a fraction of a frequency bin after softplus and normalization. The router added overhead and noise without meaningful adaptation, explaining why the two router variants (-10.9, -11.0) were worse than pure Adaptive Boundaries (-12.1).
 
 ### 4. Segment Length Confound (~0.5–1.0 dB)
 
-All three new experiments used `segment: 2.5` while the baseline uses `segment: 3.0` — 17% less temporal context per training sample.
+All three new experiments used `segment: 2.5` while the baseline uses `segment: 3.0` - 17% less temporal context per training sample.
 
 ### 5. The Hypothesis May Be Wrong
 
@@ -66,7 +66,7 @@ def _resample_extract(self, spec_RI, positions):
     return soft + (hard - soft).detach()
 ```
 
-- **Forward pass** uses nearest-integer indexing — identical to baseline's hard slicing. Zero phase corruption.
+- **Forward pass** uses nearest-integer indexing - identical to baseline's hard slicing. Zero phase corruption.
 - **Backward pass** uses linear interpolation as a gradient proxy so boundary logits still receive gradient signal and can learn.
 - At initialization, positions are exactly the original integer bins [0, 1, ..., 320], so the model starts identical to baseline.
 

@@ -30,14 +30,19 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 # --- Multi-seed experiment paths ---
 SFC_SEEDS = [
-    {"label": "seed=1337", "ckpt_dir": "TIGER-SFC-3s-203008", "config": "tiger-sfc-3s.yml"},
-    {"label": "seed=1338", "ckpt_dir": "TIGER-SFC-3s-203009", "config": "tiger-sfc-3s-seed1338.yml"},
-    # {"label": "seed=1339", "ckpt_dir": "TIGER-SFC-3s-203385", "config": "tiger-sfc-3s-seed1339.yml"},  # pending
+    {"label": "v9-s1337", "ckpt_dir": "TIGER-SFC-v9-3s-205626", "config": "tiger-sfc-v9-3s.yml"},
+    {"label": "v9-s1338", "ckpt_dir": "TIGER-SFC-v9-3s-205628", "config": "tiger-sfc-v9-3s-seed1338.yml"},
+    {"label": "v9-s1339", "ckpt_dir": "TIGER-SFC-v9-3s-205696", "config": "tiger-sfc-v9-3s-seed1339.yml"},
 ]
-SEED_COLORS = ["#E6158A", "#B30E6A"]
+SEED_COLORS = ["#FF8DCE", "#B30E6A", "#500190"]
+
+# v10 experiment (single seed, still training)
+V10_INFO = {"label": "v10-s1337", "ckpt_dir": "TIGER-SFC-v10-3s-206785", "config": "tiger-sfc-v10-3s.yml"}
+V10_COLOR = "#2196F3"
 
 BASELINE_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-EchoSet-8GPU-157735")
 BASELINE_CONFIG = os.path.join(ROOT, "configs", "tiger-echoset-8gpu.yml")
+BASELINE_3S_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-Baseline-3s-197127")
 
 # Test audio for input-adaptive analysis
 TEST_DIR = os.path.join(ROOT, "DataPreProcess", "EchoSet", "test")
@@ -64,7 +69,21 @@ def load_model(config_path, ckpt_dir, ckpt_name="last.ckpt"):
             cleaned[k[len("model."):]] = v
         else:
             cleaned[k] = v
-    model.load_state_dict(cleaned, strict=True)
+    # Remap keys from older checkpoint layouts to current model:
+    # - Decoder input_proj changed from bare nn.Linear to nn.Sequential(Linear, RMSNorm)
+    # - Encoder RMSNorm1d at input_proj.3 lost its bias parameter
+    remapped = {}
+    for k, v in cleaned.items():
+        if k == "sfc_decoder.input_proj.weight":
+            remapped["sfc_decoder.input_proj.0.weight"] = v
+        elif k == "sfc_decoder.input_proj.bias":
+            remapped["sfc_decoder.input_proj.0.bias"] = v
+        elif k == "sfc_encoder.input_proj.3.bias":
+            continue  # RMSNorm1d has no bias in current code
+        else:
+            remapped[k] = v
+    # Initialize any missing params (e.g. decoder RMSNorm weight) from scratch
+    model.load_state_dict(remapped, strict=False)
     model.eval()
     epoch = ckpt.get("epoch", None)
     return model, conf, epoch
@@ -129,7 +148,7 @@ def compute_attention_weights(model, audio=None):
 
     # Attention scores with position bias
     scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
-        qk_std = scores.std()
+    qk_std = scores.std()
     bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
     scores = scores + enc.pos_bias * bias_scale  # (B*T, n_heads, K, F)
     weights = torch.softmax(scores, dim=-1)  # (B*T, n_heads, K, F)
@@ -347,8 +366,9 @@ def plot_chart2_input_adaptivity(all_sample_weights, band_widths, epochs, output
 
     # --- Bottom-left: Most-adaptive band – sample spread per seed ---
     ax = axes[1, 0]
-    # Auto-pick the band with highest mean adaptivity across seeds
-    focus_band = int(np.argmax(adapt_mean))
+    # Auto-pick the band with highest mean adaptivity across seeds (exclude last band)
+    adapt_excl_last = adapt_mean[:-1]
+    focus_band = int(np.argmax(adapt_excl_last))
     hard_start = sum(int(w) for w in band_widths[:focus_band])
     hard_end = hard_start + int(band_widths[focus_band])
     ax.axvspan(hard_start, hard_end, color="gray", alpha=0.1, label="Original hard band")
@@ -411,6 +431,235 @@ def plot_chart2_input_adaptivity(all_sample_weights, band_widths, epochs, output
     print(f"Saved Chart 2: {pdf_path}")
 
 
+def compute_band_features(model, test_dir, n_samples=20):
+    """Compute band features (post cross-attention output) for collapse analysis.
+
+    Returns (n_samples, K, d_inner) array.
+    """
+    enc = model.sfc_encoder
+    all_feats = []
+    for i in range(n_samples):
+        wav, sr = get_test_audio(test_dir, idx=i)
+        with torch.no_grad():
+            spec_RI = audio_to_spec_RI(model, wav)
+            B, _, Fr, T = spec_RI.shape
+            x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
+            x = enc.input_proj(x)
+            x = x.transpose(1, 2)  # (B*T, F, d_inner)
+            attn = enc.attn
+            queries = enc.queries.unsqueeze(0).expand(B * T, -1, -1)
+            q = attn.q_proj(queries).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
+            k = attn.k_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
+            v = attn.v_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
+            scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
+            qk_std = scores.std()
+            bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
+            scores = scores + enc.pos_bias * bias_scale
+            w = torch.softmax(scores, dim=-1)
+            out = torch.matmul(w, v).transpose(1, 2).reshape(B * T, -1, attn.n_heads * attn.d_head)
+            out = attn.out_proj(out)  # (B*T, K, d_inner)
+            # Average over time frames
+            feat = out.mean(dim=0).numpy()  # (K, d_inner)
+            all_feats.append(feat)
+    return np.stack(all_feats)
+
+
+def compute_baseline_band_features(test_dir, n_samples=20):
+    """Compute band features for baseline (hard band split + BN)."""
+    ckpt_dir = BASELINE_3S_CKPT_DIR
+    conf_path = os.path.join(ckpt_dir, "conf.yml")
+    with open(conf_path, encoding="utf-8") as f:
+        conf = yaml.safe_load(f)
+    model_class = getattr(look2hear.models, conf["audionet"]["audionet_name"])
+    with contextlib.redirect_stdout(io.StringIO()):
+        model = model_class(
+            sample_rate=conf["datamodule"]["data_config"]["sample_rate"],
+            **conf["audionet"]["audionet_config"],
+        )
+    ckpt = torch.load(os.path.join(ckpt_dir, "best_model.pth"),
+                      map_location="cpu", weights_only=False)
+    state = ckpt.get("state_dict", ckpt)
+    cleaned = {k.replace("audio_model.", "").replace("model.", ""): v
+               for k, v in state.items()}
+    model.load_state_dict(cleaned, strict=True)
+    model.eval()
+
+    all_feats = []
+    for i in range(n_samples):
+        wav, sr = get_test_audio(test_dir, idx=i)
+        with torch.no_grad():
+            spec_RI = audio_to_spec_RI(model, wav)
+            B = spec_RI.shape[0]
+            band_idx = 0
+            subband_feature = []
+            for bi in range(len(model.band_width)):
+                sub_ri = spec_RI[:, :, band_idx:band_idx + model.band_width[bi]].contiguous()
+                feat = model.BN[bi](sub_ri.view(B, model.band_width[bi] * 2, -1))
+                subband_feature.append(feat)
+                band_idx += model.band_width[bi]
+            subband_feature = torch.stack(subband_feature, 1)  # (B, K, N, T)
+            bf = subband_feature.squeeze(0).mean(dim=-1).numpy()  # (K, N)
+            all_feats.append(bf)
+    return np.stack(all_feats)
+
+
+# ---------------------------------------------------------------------------
+# Chart 3 – Band cosine similarity matrix: Baseline vs v9 vs v10
+# ---------------------------------------------------------------------------
+
+def plot_chart3_cosine_similarity(baseline_feats, v9_feats, v10_feats, output_path):
+    """Chart 3: K×K band cosine similarity heatmaps side-by-side."""
+    from itertools import combinations
+
+    fig, axes = plt.subplots(1, 3, figsize=(22, 7))
+    datasets = [
+        ("Baseline (13.09 SI-SDRi)", baseline_feats),
+        ("v9 best (11.67 SI-SDRi)", v9_feats),
+        ("v10 ep23 (training)", v10_feats),
+    ]
+    for ax, (title, feats) in zip(axes, datasets):
+        avg = feats.mean(axis=0)  # (K, d)
+        K = avg.shape[0]
+        cos_mat = np.zeros((K, K))
+        for i in range(K):
+            for j in range(K):
+                ni, nj = np.linalg.norm(avg[i]), np.linalg.norm(avg[j])
+                cos_mat[i, j] = np.dot(avg[i], avg[j]) / (ni * nj + 1e-8)
+
+        # Compute summary stats
+        adj_sims = [cos_mat[k, k + 1] for k in range(K - 1)]
+        all_sims = [cos_mat[i, j] for i, j in combinations(range(K), 2)]
+        U, S, _ = np.linalg.svd(avg, full_matrices=False)
+        S_n = S / S.sum()
+        eff_rank = np.exp(-np.sum(S_n * np.log(S_n + 1e-10)))
+
+        im = ax.imshow(cos_mat, aspect="equal", cmap="RdBu_r",
+                       vmin=-0.2, vmax=1.0, origin="lower",
+                       interpolation="nearest")
+        ax.set_xlabel("Band index", fontsize=11)
+        ax.set_ylabel("Band index", fontsize=11)
+        ax.set_title(f"{title}\nadj_cos={np.mean(adj_sims):.3f}  "
+                     f"all_cos={np.mean(all_sims):.3f}  "
+                     f"eff_rank={eff_rank:.1f}/{K}",
+                     fontsize=11, fontweight="bold")
+        plt.colorbar(im, ax=ax, shrink=0.8, label="Cosine similarity")
+
+    fig.suptitle("Band Feature Diversity: Pairwise Cosine Similarity\n"
+                 "(blue = diverse, red = collapsed - lower is better)",
+                 fontsize=14, fontweight="bold", y=1.02)
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved Chart 3: {output_path}")
+
+
+# ---------------------------------------------------------------------------
+# Chart 4 – Val loss trajectory: Baseline vs v9 (all seeds) vs v10
+# ---------------------------------------------------------------------------
+
+def parse_val_loss_from_log(log_path):
+    """Extract (epoch, val_loss) pairs from a training log."""
+    epochs, losses = [], []
+    with open(log_path) as f:
+        for line in f:
+            if "val_loss/dataloader_idx_0" in line and "reached" in line:
+                parts = line.split()
+                for i, p in enumerate(parts):
+                    if p == "Epoch":
+                        try:
+                            ep_str = parts[i + 1].rstrip(",:")
+                            ep = int(ep_str)
+                        except (IndexError, ValueError):
+                            continue
+                    if p == "reached":
+                        try:
+                            val = float(parts[i + 1])
+                        except (IndexError, ValueError):
+                            continue
+                if ep is not None and val is not None:
+                    epochs.append(ep)
+                    losses.append(val)
+    return np.array(epochs), np.array(losses)
+
+
+def plot_chart4_val_loss_trajectory(output_path):
+    """Chart 4: val loss over epochs for baseline, v9 seeds, v10."""
+    LOG_DIR = os.path.join(ROOT, "logs")
+
+    fig, axes = plt.subplots(1, 2, figsize=(18, 7))
+
+    # --- Left: Val loss over epochs ---
+    ax = axes[0]
+
+    # Baseline-3s
+    bl_ep, bl_loss = parse_val_loss_from_log(os.path.join(LOG_DIR, "train.197127.log"))
+    ax.plot(bl_ep, -bl_loss, "k-", linewidth=2.5, label="Baseline-3s (821K)", alpha=0.9)
+
+    # v9 seeds
+    v9_jobs = [("v9-s1337", "train.205626.log"), ("v9-s1338", "train.205628.log"),
+               ("v9-s1339", "train.205696.log")]
+    v9_colors = SEED_COLORS
+    for (label, logf), color in zip(v9_jobs, v9_colors):
+        ep, loss = parse_val_loss_from_log(os.path.join(LOG_DIR, logf))
+        ax.plot(ep, -loss, color=color, linewidth=1.2, alpha=0.6, label=label)
+
+    # v10
+    v10_ep, v10_loss = parse_val_loss_from_log(os.path.join(LOG_DIR, "train.206785.log"))
+    ax.plot(v10_ep, -v10_loss, color=V10_COLOR, linewidth=2.0, label="v10-s1337 (d=48)",
+            linestyle="--", alpha=0.9)
+
+    ax.set_xlabel("Epoch", fontsize=12)
+    ax.set_ylabel("Val SI-SDRi (higher = better)", fontsize=12)
+    ax.set_title("Validation Loss Trajectory\n(negated: higher = better separation)",
+                 fontsize=13, fontweight="bold")
+    ax.legend(fontsize=9)
+    ax.grid(True, alpha=0.3)
+
+    # --- Right: Epoch-matched gap to baseline ---
+    ax = axes[1]
+
+    # v9 mean (interpolate to common epochs)
+    max_ep = min(len(bl_ep), min(len(parse_val_loss_from_log(os.path.join(LOG_DIR, l))[0])
+                                  for _, l in v9_jobs))
+    v9_all = []
+    for _, logf in v9_jobs:
+        ep, loss = parse_val_loss_from_log(os.path.join(LOG_DIR, logf))
+        v9_all.append(loss[:max_ep])
+    v9_mean = np.mean(v9_all, axis=0)
+    v9_std = np.std(v9_all, axis=0)
+    bl_matched = bl_loss[:max_ep]
+    gap_v9 = v9_mean - bl_matched  # both negative, gap = v9 - baseline (positive = v9 worse)
+    ep_range = bl_ep[:max_ep]
+
+    ax.plot(ep_range, gap_v9, color="#B30E6A", linewidth=2.0, label="v9 mean gap to baseline")
+    ax.fill_between(ep_range, gap_v9 - v9_std, gap_v9 + v9_std, color="#B30E6A", alpha=0.15)
+
+    # v10 gap
+    v10_matched_len = min(len(v10_ep), len(bl_ep))
+    v10_gap = v10_loss[:v10_matched_len] - bl_loss[:v10_matched_len]
+    ax.plot(bl_ep[:v10_matched_len], v10_gap, color=V10_COLOR, linewidth=2.0,
+            linestyle="--", label="v10 gap to baseline")
+
+    ax.axhline(0, color="black", linewidth=0.5, linestyle="-")
+    ax.set_xlabel("Epoch", fontsize=12)
+    ax.set_ylabel("Gap (dB, 0 = matches baseline)", fontsize=12)
+    ax.set_title("Gap to Baseline Over Training\n(0 = matched, positive = behind)",
+                 fontsize=13, fontweight="bold")
+    ax.legend(fontsize=9)
+    ax.grid(True, alpha=0.3)
+
+    fig.suptitle("Training Dynamics: SFC vs Baseline",
+                 fontsize=15, fontweight="bold", y=1.02)
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved Chart 4: {output_path}")
+
+
 def main():
     # Load all 3 seed models
     models, epochs = [], []
@@ -454,6 +703,33 @@ def main():
     plot_chart2_input_adaptivity(
         all_sample_weights, band_widths, epochs,
         os.path.join(OUTPUT_DIR, "sfc_input_adaptivity.png"),
+    )
+
+    # Chart 3: Band cosine similarity (baseline vs v9 vs v10)
+    print("Loading v10 model for comparison...")
+    v10_ckpt_dir = os.path.join(CKPT_DIR, V10_INFO["ckpt_dir"])
+    v10_config = os.path.join(ROOT, "configs", V10_INFO["config"])
+    v10_model, v10_conf, v10_epoch = load_model(v10_config, v10_ckpt_dir)
+    print(f"  v10 epoch {v10_epoch}")
+
+    print("Computing band features for collapse analysis (20 samples each)...")
+    print("  v9-s1338 (best seed)...")
+    v9_feats = compute_band_features(models[1], TEST_DIR, n_samples=20)  # s1338
+    print("  v10...")
+    v10_feats = compute_band_features(v10_model, TEST_DIR, n_samples=20)
+    print("  baseline...")
+    baseline_feats = compute_baseline_band_features(TEST_DIR, n_samples=20)
+
+    print("Generating Chart 3: Band cosine similarity...")
+    plot_chart3_cosine_similarity(
+        baseline_feats, v9_feats, v10_feats,
+        os.path.join(OUTPUT_DIR, "sfc_band_cosine_similarity.png"),
+    )
+
+    # Chart 4: Val loss trajectory
+    print("Generating Chart 4: Val loss trajectory...")
+    plot_chart4_val_loss_trajectory(
+        os.path.join(OUTPUT_DIR, "sfc_val_loss_trajectory.png"),
     )
 
     print("Done!")

@@ -1,0 +1,76 @@
+# TIGER with SFC v11 (3.0s, d_inner=48, n_heads=2, SwiGLU FFN, fixed SIGReg buffer)
+# Adds SwiGLU FFN after cross-attention (SFC paper Eq. 91) for per-band non-linear refinement.
+# Fixes SIGReg: rolling buffer of recent samples measures inter-sample diversity
+# (not intra-sample temporal diversity as in v9/v10).
+audionet:
+  audionet_name: TIGER
+  audionet_config:
+    out_channels: 128
+    in_channels: 256
+    num_blocks: 8
+    upsampling_depth: 5
+    win: 640
+    stride: 160
+    num_sources: 2
+    use_sfc: true
+    sfc_d_inner: 48
+    sfc_n_heads: 2
+    sigreg_lambda: 10.0
+    sigreg_n_proj: 64
+    sigreg_n_quad: 32
+
+loss:
+  train:
+    loss_func: PITLossWrapper
+    sdr_type: pairwise_neg_snr
+    config:
+      pit_from: pw_mtx
+      threshold_byloss: false
+  val:
+    loss_func: PITLossWrapper
+    sdr_type: pairwise_neg_sisdr
+    config:
+      pit_from: pw_mtx
+      threshold_byloss: false
+
+training:
+  system: AudioLightningModule
+  gpus: [0, 1, 2, 3, 4, 5, 6, 7]
+  parallel: ddp
+  epochs: 100
+  early_stop:
+    monitor: val_loss/dataloader_idx_0
+    mode: min
+    patience: 20
+    verbose: true
+  seed: 1337
+  SpeedAug: False
+
+optimizer:
+  optim_name: adam
+  lr: 0.001
+  weight_decay: 0
+
+scheduler:
+  sche_name: ReduceLROnPlateau
+  sche_config:
+    patience: 10
+    factor: 0.5
+
+datamodule:
+  data_name: EchoSetDataModule
+  data_config:
+    train_dir: DataPreProcess/EchoSet/train
+    valid_dir: DataPreProcess/EchoSet/val
+    test_dir: DataPreProcess/EchoSet/test
+    n_src: 2
+    sample_rate: 16000
+    segment: 3.0
+    normalize_audio: false
+    batch_size: 1
+    num_workers: 8
+    pin_memory: true
+    persistent_workers: false
+
+exp:
+  exp_name: TIGER-SFC-v11-3s
