@@ -9,6 +9,7 @@ import io
 import json
 import os
 import sys
+from glob import glob
 
 # Ensure project root is on sys.path so `look2hear` is importable
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -17,6 +18,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from matplotlib.colors import LinearSegmentedColormap
 import numpy as np
 import torch
 import yaml
@@ -36,18 +38,18 @@ V9_SEEDS = [
     {"label": "v9-s1339", "ckpt_dir": "TIGER-SFC-v9-3s-205696", "config": "tiger-sfc-v9-3s-seed1339.yml"},
 ]
 
-# v11 seeds (current primary – SwiGLU FFN + fixed SIGReg buffer)
+# v12 seeds (current primary – feature SIGReg + weak adaptivity regularizer)
 SFC_SEEDS = [
-    {"label": "v11-s1337", "ckpt_dir": "TIGER-SFC-v11-3s-209530", "config": "tiger-sfc-v11-3s.yml"},
-    {"label": "v11-s1338", "ckpt_dir": "TIGER-SFC-v11-3s-209559", "config": "tiger-sfc-v11-3s-seed1338.yml"},
-    {"label": "v11-s1339", "ckpt_dir": "TIGER-SFC-v11-3s-209560", "config": "tiger-sfc-v11-3s-seed1339.yml"},
+    {"label": "v12-s1337", "ckpt_dir": "TIGER-SFC-v12-3s-212398", "config": "tiger-sfc-v12-3s.yml"},
+    {"label": "v12-s1338", "ckpt_dir": "TIGER-SFC-v12-3s-212397", "config": "tiger-sfc-v12-3s-seed1338.yml"},
+    {"label": "v12-s1339", "ckpt_dir": "TIGER-SFC-v12-3s-212396", "config": "tiger-sfc-v12-3s-seed1339.yml"},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
 # v10 experiment (completed, d_inner=48, single seed)
 V10_INFO = {"label": "v10-s1337", "ckpt_dir": "TIGER-SFC-v10-3s-206785", "config": "tiger-sfc-v10-3s.yml"}
 V10_COLOR = "#2196F3"
-V11_COLOR = "#00C49A"
+SFC_PRIMARY_COLOR = "#00C49A"
 
 BASELINE_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-EchoSet-8GPU-157735")
 BASELINE_CONFIG = os.path.join(ROOT, "configs", "tiger-echoset-8gpu.yml")
@@ -55,6 +57,25 @@ BASELINE_3S_CKPT_DIR = os.path.join(CKPT_DIR, "TIGER-Baseline-3s-197127")
 
 # Test audio for input-adaptive analysis
 TEST_DIR = os.path.join(ROOT, "DataPreProcess", "EchoSet", "test")
+
+
+def resolve_checkpoint_dir(exp_info):
+    if "ckpt_dir" in exp_info:
+        return os.path.join(CKPT_DIR, exp_info["ckpt_dir"])
+    prefix = exp_info["exp_prefix"]
+    matches = sorted(
+        glob(os.path.join(CKPT_DIR, f"{prefix}-*")),
+        key=lambda path: int(path.rsplit("-", 1)[-1]) if path.rsplit("-", 1)[-1].isdigit() else -1,
+    )
+    if not matches:
+        raise FileNotFoundError(f"No checkpoint directory found for prefix {prefix}")
+    return matches[-1]
+
+
+def resolve_job_id(exp_info):
+    ckpt_dir = resolve_checkpoint_dir(exp_info)
+    job_id = os.path.basename(ckpt_dir).rsplit("-", 1)[-1]
+    return job_id
 
 
 def load_model(config_path, ckpt_dir, ckpt_name="last.ckpt"):
@@ -192,6 +213,73 @@ def compute_per_sample_weights(model, test_dir, n_samples=50):
     return np.stack(all_weights)
 
 
+def build_baseline_band_assignment(band_widths, n_freq):
+    """Build the fixed TIGER KxF band-assignment matrix."""
+    assignment = np.zeros((len(band_widths), n_freq), dtype=np.float32)
+    start = 0
+    for band_idx, width in enumerate(band_widths):
+        end = start + int(width)
+        assignment[band_idx, start:end] = 1.0
+        start = end
+    return assignment
+
+
+def plot_fixed_vs_adaptive_row(baseline_assignment, seed_attn, band_widths, epochs, output_path):
+    """Baseline fixed routing vs three adaptive SFC seeds on one input."""
+    fig = plt.figure(figsize=(23, 6))
+    gs = fig.add_gridspec(1, 5, width_ratios=[1, 1, 1, 1, 0.05], wspace=0.18)
+    axes = [fig.add_subplot(gs[0, i]) for i in range(4)]
+    cax = fig.add_subplot(gs[0, 4])
+    panels = [("Baseline TIGER\nfixed band routing", baseline_assignment)]
+    for idx, attn in enumerate(seed_attn):
+        panels.append((f"{SFC_SEEDS[idx]['label']} @ ep{epochs[idx]}", attn))
+
+    vmax = max([1.0] + [float(np.max(attn)) for attn in seed_attn])
+    cmap = LinearSegmentedColormap.from_list(
+        "white_heat",
+        ["#ffffff", "#ffe08a", "#ff9f43", "#ef4444", "#7f1d1d"],
+        N=256,
+    )
+    mappable = None
+    for idx, (ax, (title, matrix)) in enumerate(zip(axes, panels)):
+        im = ax.imshow(
+            matrix,
+            aspect="auto",
+            cmap=cmap,
+            interpolation="nearest",
+            origin="lower",
+            vmin=0,
+            vmax=vmax,
+        )
+        mappable = im
+        cum = 0
+        for width in band_widths:
+            cum += int(width)
+            ax.axvline(cum - 0.5, color="cyan", linewidth=0.4, alpha=0.35)
+        ax.set_title(title, fontsize=11, fontweight="bold")
+        ax.set_xlabel("Frequency bin", fontsize=10)
+        if idx == 0:
+            ax.set_ylabel("Band index (k)", fontsize=10)
+        else:
+            ax.tick_params(labelleft=False)
+
+    cbar = fig.colorbar(mappable, cax=cax)
+    cbar.set_label("Weight / assignment value")
+    fig.suptitle(
+        "Fixed TIGER vs Adaptive SFC Attention on the Same Input\n"
+        "(left is identical for every input; right panels should change across inputs if adaptivity works)",
+        fontsize=14,
+        fontweight="bold",
+        y=1.03,
+    )
+    fig.subplots_adjust(top=0.83, left=0.055, right=0.96, bottom=0.12)
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved fixed-vs-adaptive row: {output_path}")
+
+
 def effective_widths_from_attn(attn_weights, threshold=0.90):
     """Bins that capture `threshold` fraction of attention mass per band."""
     n_bands = attn_weights.shape[0]
@@ -317,13 +405,17 @@ def plot_chart2_input_adaptivity(all_sample_weights, band_widths, epochs, output
     n_freq = all_sample_weights[0].shape[2]
     hard_widths = np.array([int(w) for w in band_widths])
 
-    # Per-seed statistics
-    # std across samples for each seed → (seed, K, F)
+    # Per-seed statistics over different input samples.
     std_per_seed = np.array([sw.std(axis=0) for sw in all_sample_weights])
-    mean_std = std_per_seed.mean(axis=0)  # (K, F) – mean of per-seed stds
+    mean_std = std_per_seed.mean(axis=0)  # (K, F)
 
-    # Per-band adaptivity: mean std within each band, per seed → (seed, K)
-    adapt_per_seed = np.array([s.mean(axis=1) for s in std_per_seed])  # (seed, K)
+    # Per-band adaptivity_l2: RMS deviation from the seed's mean attention map.
+    adapt_per_seed = []
+    for sw in all_sample_weights:
+        centered = sw - sw.mean(axis=0, keepdims=True)
+        per_sample_band_l2 = np.sqrt((centered ** 2).mean(axis=2))  # (n_samples, K)
+        adapt_per_seed.append(per_sample_band_l2.mean(axis=0))
+    adapt_per_seed = np.array(adapt_per_seed)  # (seed, K)
     adapt_mean = adapt_per_seed.mean(axis=0)
     adapt_std = adapt_per_seed.std(axis=0)
 
@@ -344,8 +436,8 @@ def plot_chart2_input_adaptivity(all_sample_weights, band_widths, epochs, output
         ax.axvline(cum - 0.5, color="cyan", linewidth=0.5, alpha=0.4)
     ax.set_ylabel("Band index", fontsize=11)
     ax.set_xlabel("Frequency bin", fontsize=11)
-    ax.set_title(f"Attention Std Across {n_samples} Samples (mean of 3 seeds)\n"
-                 "(brighter = more input-adaptive)",
+    ax.set_title(f"Cross-Input Attention Std Across {n_samples} Samples (mean of 3 seeds)\n"
+                 "(brighter = more adaptive across different mixtures)",
                  fontsize=12, fontweight="bold")
     plt.colorbar(im, ax=ax, label="Std dev", shrink=0.8)
 
@@ -360,9 +452,9 @@ def plot_chart2_input_adaptivity(all_sample_weights, band_widths, epochs, output
         ax.plot(range(n_bands), adapt_per_seed[s_idx], linewidth=0.6,
                 alpha=0.4, color=SEED_COLORS[s_idx], label=SFC_SEEDS[s_idx]["label"])
     ax.set_xlabel("Band index", fontsize=11)
-    ax.set_ylabel("Mean attention std", fontsize=11)
-    ax.set_title("Per-Band Input Adaptivity (mean\u00b1std across 3 seeds)\n"
-                 "(higher = SFC adjusts this band more per input)",
+    ax.set_ylabel("Mean adaptivity L2", fontsize=11)
+    ax.set_title("Per-Band Adaptivity L2 (mean\u00b1std across 3 seeds)\n"
+                 "(higher = this band changes more across different inputs)",
                  fontsize=12, fontweight="bold")
     ax.grid(True, axis="y", alpha=0.3)
     legend_elements = [
@@ -516,21 +608,16 @@ def compute_baseline_band_features(test_dir, n_samples=20):
 
 
 # ---------------------------------------------------------------------------
-# Chart 3 – Band cosine similarity matrix: Baseline vs v9 vs v10
+# Chart 3 – Band cosine similarity matrix: Baseline + current SFC seeds
 # ---------------------------------------------------------------------------
 
-def plot_chart3_cosine_similarity(baseline_feats, v9_feats, v10_feats, output_path,
-                                  v11_feats=None):
-    """Chart 3: K×K band cosine similarity heatmaps side-by-side."""
+def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
+    """Chart 3: KxK band cosine similarity heatmaps side-by-side."""
     from itertools import combinations
 
-    datasets = [
-        ("Baseline (13.09 SI-SDRi)", baseline_feats),
-        ("v9 best (11.67 SI-SDRi)", v9_feats),
-        ("v10 (11.33 SI-SDRi)", v10_feats),
-    ]
-    if v11_feats is not None:
-        datasets.append(("v11 best (training)", v11_feats))
+    datasets = [("Baseline", baseline_feats)]
+    for seed_info, feats in zip(SFC_SEEDS, sfc_seed_feats):
+        datasets.append((seed_info["label"], feats))
 
     n_panels = len(datasets)
     fig, axes = plt.subplots(1, n_panels, figsize=(7 * n_panels, 7))
@@ -605,7 +692,7 @@ def parse_val_loss_from_log(log_path):
 
 
 def plot_chart4_val_loss_trajectory(output_path):
-    """Chart 4: val loss over epochs for baseline, v9 seeds, v10, v11 seeds."""
+    """Chart 4: val loss over epochs for baseline, v9 seeds, v10, current SFC seeds."""
     LOG_DIR = os.path.join(ROOT, "logs")
 
     fig, axes = plt.subplots(1, 2, figsize=(18, 7))
@@ -630,11 +717,9 @@ def plot_chart4_val_loss_trajectory(output_path):
     ax.plot(v10_ep, -v10_loss, color=V10_COLOR, linewidth=1.5, label="v10-s1337 (d=48)",
             linestyle="--", alpha=0.7)
 
-    # v11 seeds (prominent)
-    v11_jobs = [("v11-s1337", "train.209530.log"), ("v11-s1338", "train.209559.log"),
-                ("v11-s1339", "train.209560.log")]
-    v11_colors = SEED_COLORS
-    for (label, logf), color in zip(v11_jobs, v11_colors):
+    # Current SFC seeds (prominent)
+    sfc_jobs = [(seed["label"], f"train.{resolve_job_id(seed)}.log") for seed in SFC_SEEDS]
+    for (label, logf), color in zip(sfc_jobs, SEED_COLORS):
         logpath = os.path.join(LOG_DIR, logf)
         if os.path.isfile(logpath):
             ep, loss = parse_val_loss_from_log(logpath)
@@ -675,27 +760,27 @@ def plot_chart4_val_loss_trajectory(output_path):
     ax.plot(bl_ep[:v10_matched_len], v10_gap, color=V10_COLOR, linewidth=1.5,
             linestyle="--", alpha=0.6, label="v10 gap")
 
-    # v11 mean gap
-    v11_all_losses = []
-    for _, logf in v11_jobs:
+    # Current SFC mean gap
+    sfc_all_losses = []
+    for _, logf in sfc_jobs:
         logpath = os.path.join(LOG_DIR, logf)
         if os.path.isfile(logpath):
             ep, loss = parse_val_loss_from_log(logpath)
             if len(ep) > 0:
-                v11_all_losses.append((ep, loss))
-    if v11_all_losses:
-        max_ep_v11 = min(len(bl_ep), min(len(ep) for ep, _ in v11_all_losses))
-        v11_losses = np.array([loss[:max_ep_v11] for _, loss in v11_all_losses])
-        v11_mean = np.mean(v11_losses, axis=0)
-        v11_std = np.std(v11_losses, axis=0)
-        bl_matched_v11 = bl_loss[:max_ep_v11]
-        gap_v11 = v11_mean - bl_matched_v11
-        ep_range_v11 = bl_ep[:max_ep_v11]
+                sfc_all_losses.append((ep, loss))
+    if sfc_all_losses:
+        max_ep_sfc = min(len(bl_ep), min(len(ep) for ep, _ in sfc_all_losses))
+        sfc_losses = np.array([loss[:max_ep_sfc] for _, loss in sfc_all_losses])
+        sfc_mean = np.mean(sfc_losses, axis=0)
+        sfc_std = np.std(sfc_losses, axis=0)
+        bl_matched_sfc = bl_loss[:max_ep_sfc]
+        gap_sfc = sfc_mean - bl_matched_sfc
+        ep_range_sfc = bl_ep[:max_ep_sfc]
 
-        ax.plot(ep_range_v11, gap_v11, color=V11_COLOR, linewidth=2.5,
-                label="v11 mean gap", alpha=0.9)
-        ax.fill_between(ep_range_v11, gap_v11 - v11_std, gap_v11 + v11_std,
-                        color=V11_COLOR, alpha=0.15)
+        ax.plot(ep_range_sfc, gap_sfc, color=SFC_PRIMARY_COLOR, linewidth=2.5,
+                label="current SFC mean gap", alpha=0.9)
+        ax.fill_between(ep_range_sfc, gap_sfc - sfc_std, gap_sfc + sfc_std,
+                        color=SFC_PRIMARY_COLOR, alpha=0.15)
 
     ax.axhline(0, color="black", linewidth=0.5, linestyle="-")
     ax.set_xlabel("Epoch", fontsize=12)
@@ -719,9 +804,9 @@ def main():
     # Load all 3 seed models
     models, epochs = [], []
     for seed_info in SFC_SEEDS:
-        ckpt_dir = os.path.join(CKPT_DIR, seed_info["ckpt_dir"])
+        ckpt_dir = resolve_checkpoint_dir(seed_info)
         config = os.path.join(ROOT, "configs", seed_info["config"])
-        print(f"Loading {seed_info['label']} from {seed_info['ckpt_dir']}...")
+        print(f"Loading {seed_info['label']} from {os.path.basename(ckpt_dir)}...")
         model, conf, epoch = load_model(config, ckpt_dir)
         models.append(model)
         epochs.append(epoch)
@@ -746,6 +831,13 @@ def main():
         os.path.join(OUTPUT_DIR, "sfc_attention_heatmap.png"),
     )
 
+    print("Generating fixed-vs-adaptive row...")
+    baseline_assignment = build_baseline_band_assignment(band_widths, all_attn.shape[-1])
+    plot_fixed_vs_adaptive_row(
+        baseline_assignment, list(all_attn), band_widths, epochs,
+        os.path.join(OUTPUT_DIR, "sfc_fixed_vs_adaptive_row.png"),
+    )
+
     # Chart 2: input-adaptivity (50 samples x 3 seeds)
     print("Computing per-sample attention weights (3 seeds x 50 samples)...")
     all_sample_weights = []
@@ -760,37 +852,19 @@ def main():
         os.path.join(OUTPUT_DIR, "sfc_input_adaptivity.png"),
     )
 
-    # Chart 3: Band cosine similarity (baseline vs v9 vs v10 vs v11)
-    print("Loading v10 and v9-best models for comparison...")
-    v10_ckpt_dir = os.path.join(CKPT_DIR, V10_INFO["ckpt_dir"])
-    v10_config = os.path.join(ROOT, "configs", V10_INFO["config"])
-    v10_model, v10_conf, v10_epoch = load_model(v10_config, v10_ckpt_dir)
-    print(f"  v10 epoch {v10_epoch}")
-
-    # Load v9 best seed for comparison
-    v9_best_info = V9_SEEDS[1]  # s1338
-    v9_ckpt_dir = os.path.join(CKPT_DIR, v9_best_info["ckpt_dir"])
-    v9_config = os.path.join(ROOT, "configs", v9_best_info["config"])
-    v9_model, _, v9_epoch = load_model(v9_config, v9_ckpt_dir)
-    print(f"  v9-s1338 epoch {v9_epoch}")
-
+    # Chart 3: Band cosine similarity (baseline + all current SFC seeds)
     print("Computing band features for collapse analysis (20 samples each)...")
-    print("  v9-s1338 (best seed)...")
-    v9_feats = compute_band_features(v9_model, TEST_DIR, n_samples=20)
-    print("  v10...")
-    v10_feats = compute_band_features(v10_model, TEST_DIR, n_samples=20)
-    # Pick v11 best seed (s1339, highest val_loss) for Chart 3
-    print("  v11-best...")
-    v11_best_idx = 2  # s1339, best val_loss so far
-    v11_feats = compute_band_features(models[v11_best_idx], TEST_DIR, n_samples=20)
+    sfc_seed_feats = []
+    for i, model in enumerate(models):
+        print(f"  {SFC_SEEDS[i]['label']}...")
+        sfc_seed_feats.append(compute_band_features(model, TEST_DIR, n_samples=20))
     print("  baseline...")
     baseline_feats = compute_baseline_band_features(TEST_DIR, n_samples=20)
 
     print("Generating Chart 3: Band cosine similarity...")
     plot_chart3_cosine_similarity(
-        baseline_feats, v9_feats, v10_feats,
+        baseline_feats, sfc_seed_feats,
         os.path.join(OUTPUT_DIR, "sfc_band_cosine_similarity.png"),
-        v11_feats=v11_feats,
     )
 
     # Chart 4: Val loss trajectory

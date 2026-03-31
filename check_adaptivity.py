@@ -77,10 +77,12 @@ def main():
 
     all_w = np.stack(all_w)  # (N, K, F)
     std_w = all_w.std(axis=0)  # (K, F)
+    mean_w = all_w.mean(axis=0, keepdims=True)
+    centered = all_w - mean_w
 
-    # Metrics
-    adapt_per_band = std_w.mean(axis=1)  # (K,)
-    adapt_score = adapt_per_band.mean()
+    # Cross-input adaptivity metrics
+    adapt_per_band = np.sqrt((centered ** 2).mean(axis=2)).mean(axis=0)  # (K,)
+    adapt_score = np.sqrt((centered ** 2).mean(axis=(1, 2))).mean()
     adapt_max = adapt_per_band.max()
     adapt_top10 = np.sort(adapt_per_band)[-10:].mean()
 
@@ -89,9 +91,10 @@ def main():
     bias = enc.pos_bias.detach().numpy().squeeze()
     bias_range = bias.max() - bias.min()
 
-    print(f"  adaptivity_mean  = {adapt_score:.6f}")
-    print(f"  adaptivity_max   = {adapt_max:.6f}")
-    print(f"  adaptivity_top10 = {adapt_top10:.6f}")
+    print(f"  adaptivity_l2_mean  = {adapt_score:.6f}")
+    print(f"  adaptivity_l2_max   = {adapt_max:.6f}")
+    print(f"  adaptivity_l2_top10 = {adapt_top10:.6f}")
+    print(f"  attention_std_mean  = {std_w.mean():.6f}")
     print(f"  bias_range       = {bias_range:.3f}")
     print(f"  ratio (top10/bias) = {adapt_top10/bias_range:.4f}")
     print(f"  VERDICT: {'ADAPTIVE' if adapt_top10 > 0.005 else 'NOT ADAPTIVE (bias dominates)'}")

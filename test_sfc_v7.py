@@ -81,6 +81,36 @@ def test_sfc_encoder_without_sigreg():
     print("  PASS: SFCEncoder without SIGReg (backward compat)")
 
 
+def test_sfc_encoder_v12_metrics():
+    """v12 encoder computes band metrics and cross-input adaptivity reward."""
+    from look2hear.models.sfc import SFCEncoder
+
+    band_widths = [2]*40 + [8]*10 + [20]*8 + [40]*8 + [1]
+    n_freq = sum(band_widths)
+    n_bands = len(band_widths)
+
+    enc = SFCEncoder(
+        n_freq, n_bands, d_model=128, band_widths=band_widths,
+        d_inner=16, n_heads=2, sigreg_config=dict(n_proj=32, n_quad=16),
+        track_adaptivity=True, attn_buffer_size=4,
+    )
+    enc.train()
+
+    first = torch.randn(1, 2, n_freq, 32)
+    second = torch.randn(1, 2, n_freq, 32)
+    enc(first)
+    assert enc._adaptivity is None, "Adaptivity should wait for a previous sample"
+    enc(second)
+    assert enc._adaptivity is not None, "Adaptivity metric not computed"
+    assert enc._adaptivity_reward is not None, "Adaptivity reward not computed"
+    assert enc._adaptivity_reward.requires_grad, "Adaptivity reward should keep gradients"
+    assert enc._band_cosine_offdiag is not None, "Band cosine metric missing"
+    assert enc._band_eff_rank is not None, "Band effective rank missing"
+    print(f"  Adaptivity L2: {enc._adaptivity.item():.6f}")
+    print(f"  Band eff rank: {enc._band_eff_rank.item():.3f}")
+    print("  PASS: SFCEncoder v12 metrics")
+
+
 def test_tiger_forward_with_sigreg():
     """Full TIGER forward pass with SFC v7 config."""
     from look2hear.models.tiger import TIGER
@@ -136,6 +166,7 @@ if __name__ == '__main__':
         test_sigreg_near_gaussian,
         test_sfc_encoder_with_sigreg,
         test_sfc_encoder_without_sigreg,
+        test_sfc_encoder_v12_metrics,
         test_tiger_forward_with_sigreg,
         test_tiger_forward_no_sigreg,
     ]

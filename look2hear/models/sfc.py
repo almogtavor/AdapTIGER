@@ -28,6 +28,19 @@ class RMSNorm1d(nn.Module):
         return (x * rms).type_as(x) * self.weight[:, None]
 
 
+class RMSNorm(nn.Module):
+    """Fallback RMSNorm for (B, ..., D) tensors when nn.RMSNorm is unavailable."""
+
+    def __init__(self, d, eps=1e-6):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(d))
+        self.eps = eps
+
+    def forward(self, x):
+        rms = x.float().pow(2).mean(dim=-1, keepdim=True).add(self.eps).rsqrt()
+        return (x * rms).type_as(x) * self.weight
+
+
 class LightCrossAttention(nn.Module):
     """Minimal cross-attention with positional bias. No FFN."""
 
@@ -133,11 +146,13 @@ class SFCEncoder(nn.Module):
     """
 
     def __init__(self, n_freq, n_bands, d_model, band_widths,
-                 d_inner=16, n_heads=1, sigreg_config=None):
+                 d_inner=16, n_heads=1, sigreg_config=None,
+                 track_adaptivity=True, attn_buffer_size=12):
         super().__init__()
         self.n_freq = n_freq
         self.n_bands = n_bands
         self.d_inner = d_inner
+        self.track_adaptivity = track_adaptivity
 
         # Conv1d feature extractor: creates input-dependent features per freq bin.
         # Paper uses Conv2D; we use Conv1d along frequency (equivalent per-frame).
@@ -161,22 +176,67 @@ class SFCEncoder(nn.Module):
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
 
-        # SIGReg: anti key-collapse regularization via rolling buffer.
-        # Buffer stores per-sample time-averaged attention patterns so SIGReg
-        # measures inter-sample diversity (not intra-sample temporal diversity).
+        # Auxiliary losses and metrics.
         self._sigreg_loss = None
+        self._band_sigreg_loss = None
+        self._adaptivity_reward = None
         self._adaptivity = None
+        self._band_cosine_offdiag = None
+        self._band_eff_rank = None
         if sigreg_config is not None:
             from .sigreg import SIGReg
             self.sigreg = SIGReg(**sigreg_config)
-            buf_size = 32
-            self.buffer_size = buf_size
-            self.register_buffer('attn_buffer',
-                                 torch.zeros(buf_size, n_heads * n_bands * n_freq))
-            self.register_buffer('buffer_ptr', torch.zeros(1, dtype=torch.long))
-            self.register_buffer('buffer_full', torch.zeros(1, dtype=torch.bool))
         else:
             self.sigreg = None
+        if track_adaptivity:
+            self.buffer_size = attn_buffer_size
+            self.register_buffer(
+                "attn_buffer",
+                torch.zeros(attn_buffer_size, n_heads * n_bands * n_freq),
+            )
+            self.register_buffer("buffer_ptr", torch.zeros(1, dtype=torch.long))
+            self.register_buffer("buffer_full", torch.zeros(1, dtype=torch.bool))
+        else:
+            self.buffer_size = 0
+
+    def _buffer_len(self):
+        if self.buffer_size == 0:
+            return 0
+        return self.buffer_size if bool(self.buffer_full.item()) else int(self.buffer_ptr.item())
+
+    def _enqueue_signatures(self, signatures):
+        if self.buffer_size == 0:
+            return
+        ptr = int(self.buffer_ptr.item())
+        full = bool(self.buffer_full.item())
+        for signature in signatures.detach():
+            self.attn_buffer[ptr] = signature
+            ptr = (ptr + 1) % self.buffer_size
+            if ptr == 0:
+                full = True
+        self.buffer_ptr.fill_(ptr)
+        self.buffer_full.fill_(full)
+
+    def _compute_band_metrics(self, band_feats):
+        offdiag_vals = []
+        eff_ranks = []
+        eye = torch.eye(self.n_bands, device=band_feats.device, dtype=torch.bool)
+        for sample_feats in band_feats.detach():
+            normed = F.normalize(sample_feats, dim=-1, eps=1e-8)
+            cos = normed @ normed.transpose(0, 1)
+            offdiag_vals.append(cos.masked_select(~eye).mean())
+            singular_vals = torch.linalg.svdvals(sample_feats)
+            probs = singular_vals / singular_vals.sum().clamp(min=1e-8)
+            eff_ranks.append(torch.exp(-(probs * torch.log(probs + 1e-8)).sum()))
+        self._band_cosine_offdiag = torch.stack(offdiag_vals).mean()
+        self._band_eff_rank = torch.stack(eff_ranks).mean()
+
+    def _gram_row_sigreg(self, sample_feats):
+        """Apply SIGReg to per-band similarity fingerprints rather than raw features."""
+        z = F.normalize(sample_feats, dim=-1, eps=1e-8)
+        gram = z @ z.transpose(0, 1)
+        gram = gram - torch.eye(self.n_bands, device=gram.device, dtype=gram.dtype)
+        return self.sigreg(gram)
 
     def forward(self, spec_RI):
         """
@@ -192,38 +252,41 @@ class SFCEncoder(nn.Module):
         x = self.input_proj(x)
         # (B*T, d_inner, F) → (B*T, F, d_inner)
         x = x.transpose(1, 2)
-        # Cross-attention + SIGReg on rolling buffer of per-sample attention
-        if self.training and self.sigreg is not None:
+        self._sigreg_loss = None
+        self._band_sigreg_loss = None
+        self._adaptivity_reward = None
+        self._adaptivity = None
+        self._band_cosine_offdiag = None
+        self._band_eff_rank = None
+
+        need_attn_signatures = self.training and self.track_adaptivity
+        if need_attn_signatures:
             out, weights = self.attn(x, self.queries, self.pos_bias, return_weights=True)
-            # weights: (B*T, n_heads, K, F)
-            # Average over time → per-sample attention pattern
-            per_sample = weights.view(B, T, *weights.shape[1:]).mean(dim=1)  # (B, H, K, F)
-            per_sample_flat = per_sample.reshape(B, -1)  # (B, H*K*F)
-
-            # SIGReg on current sample + buffer of recent samples
-            ptr = int(self.buffer_ptr)
-            buf_len = self.buffer_size if self.buffer_full else ptr
-            if buf_len >= 4:
-                z = torch.cat([per_sample_flat,
-                               self.attn_buffer[:buf_len].detach()], dim=0)
-                self._sigreg_loss = self.sigreg(z)
-            else:
-                self._sigreg_loss = None
-
-            # Update buffer (detached)
-            self.attn_buffer[ptr] = per_sample_flat[0].detach()
-            self.buffer_ptr = (self.buffer_ptr + 1) % self.buffer_size
-            if int(self.buffer_ptr) == 0:
-                self.buffer_full.fill_(True)
-
-            # Adaptivity proxy: std across sampled time frames
-            self._adaptivity = weights.std(dim=0).mean().detach()
         else:
             out = self.attn(x, self.queries, self.pos_bias)
-            self._sigreg_loss = None
-            self._adaptivity = None
         # SwiGLU FFN with residual (paper Eq. 91: Z = FFN(Z) + Z)
         out = self.ffn(out) + out
+        band_feats = out.view(B, T, self.n_bands, self.d_inner).mean(dim=1)  # (B, K, d_inner)
+
+        if self.training:
+            self._compute_band_metrics(band_feats)
+            if self.sigreg is not None:
+                self.sigreg = torch.stack(
+                    [self._gram_row_sigreg(sample_feats) for sample_feats in band_feats]
+                ).mean()
+                self._sigreg_loss = self._band_sigreg_loss
+
+            if need_attn_signatures:
+                per_sample = weights.view(B, T, *weights.shape[1:]).mean(dim=1)  # (B, H, K, F)
+                per_sample_flat = per_sample.reshape(B, -1)  # (B, H*K*F)
+                buf_len = self._buffer_len()
+                if buf_len > 0:
+                    buffer_mean = self.attn_buffer[:buf_len].mean(dim=0, keepdim=True)
+                    delta = per_sample_flat - buffer_mean.detach()
+                    scale = float(per_sample_flat.shape[-1]) ** 0.5
+                    self._adaptivity_reward = delta.norm(dim=-1).mean() / scale
+                    self._adaptivity = self._adaptivity_reward.detach()
+                self._enqueue_signatures(per_sample_flat)
         # Project to d_model: (B*T, K, d_model)
         out = self.output_proj(out)
         # Reshape to separator format: (B, K, d_model, T)
@@ -250,7 +313,7 @@ class SFCDecoder(nn.Module):
         # Project separator output to d_inner + normalize so QK scores are bounded.
         self.input_proj = nn.Sequential(
             nn.Linear(d_model, d_inner),
-            nn.RMSNorm(d_inner),
+            nn.RMSNorm(d_inner) if hasattr(nn, "RMSNorm") else RMSNorm(d_inner),
         )
         # Cross-attention: 321 freq queries attend to 67 band keys/values
         self.attn = LightCrossAttention(d_inner, n_heads)

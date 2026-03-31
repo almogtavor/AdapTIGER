@@ -108,31 +108,63 @@ class AudioLightningModule(pl.LightningModule):
         est_sources = self(mixtures)
         loss = self.loss_func["train"](est_sources, targets)
 
-        # SIGReg auxiliary loss (anti key-collapse regularization)
-        # Scale sigreg to be ~5% of |separation loss| via EMA tracking.
-        # Linear warmup over first 12 epochs to avoid destabilizing early training.
+        with torch.no_grad():
+            loss_abs = loss.detach().abs()
+            if self._loss_ema is None:
+                self._loss_ema = loss_abs.item()
+            else:
+                self._loss_ema = 0.99 * self._loss_ema + 0.01 * loss_abs.item()
+
+        # Legacy SIGReg path for older configs.
         sigreg_loss = getattr(self.audio_model, '_sigreg_loss', None)
-        if sigreg_loss is not None and sigreg_loss > 0:
-            sigreg_target_ratio = 0.10  # target: sigreg term = 10% of |sep loss|
-            warmup_epochs = 12
-            warmup = min(1.0, self.current_epoch / warmup_epochs)
-            # Track |separation loss| with EMA
-            with torch.no_grad():
-                loss_abs = loss.detach().abs()
-                if self._loss_ema is None:
-                    self._loss_ema = loss_abs.item()
-                else:
-                    self._loss_ema = 0.99 * self._loss_ema + 0.01 * loss_abs.item()
-                # Scale λ so that λ*sigreg ≈ target_ratio * |sep_loss|
-                adaptive_lambda = sigreg_target_ratio * self._loss_ema / (sigreg_loss.detach() + 1e-6)
+        legacy_sigreg_enabled = (
+            getattr(self.audio_model, 'sigreg_lambda', 0.0) > 0
+            and getattr(self.audio_model, 'band_sigreg_target_ratio', 0.0) <= 0
+        )
+        if legacy_sigreg_enabled and sigreg_loss is not None and sigreg_loss > 0:
+            sigreg_target_ratio = 0.10
+            warmup = min(1.0, self.current_epoch / 12)
+            adaptive_lambda = sigreg_target_ratio * self._loss_ema / (sigreg_loss.detach() + 1e-6)
             loss = loss + warmup * adaptive_lambda * sigreg_loss
             self.log("sigreg_loss", sigreg_loss.detach(), on_epoch=True,
+                     prog_bar=True, sync_dist=True, logger=True)
+
+        band_sigreg_loss = getattr(self.audio_model, '_band_sigreg_loss', None)
+        band_target_ratio = getattr(self.audio_model, 'band_sigreg_target_ratio', 0.0)
+        if band_sigreg_loss is not None and band_target_ratio > 0:
+            warmup_epochs = max(0, int(getattr(self.audio_model, 'band_sigreg_warmup_epochs', 12)))
+            warmup = 1.0 if warmup_epochs == 0 else min(1.0, self.current_epoch / warmup_epochs)
+            band_weight = band_target_ratio * self._loss_ema / (band_sigreg_loss.detach() + 1e-6)
+            loss = loss + warmup * band_weight * band_sigreg_loss
+            self.log("band_sigreg_loss", band_sigreg_loss.detach(), on_epoch=True,
+                     prog_bar=True, sync_dist=True, logger=True)
+
+        adaptivity_reward = getattr(self.audio_model, '_adaptivity_reward', None)
+        adaptivity_target_ratio = getattr(self.audio_model, 'adaptivity_reg_target_ratio', 0.0)
+        if adaptivity_reward is not None and adaptivity_target_ratio > 0:
+            warmup_epochs = max(0, int(getattr(self.audio_model, 'adaptivity_reg_warmup_epochs', 0)))
+            warmup = 1.0 if warmup_epochs == 0 else min(1.0, self.current_epoch / warmup_epochs)
+            adapt_weight = adaptivity_target_ratio * self._loss_ema / (adaptivity_reward.detach() + 1e-6)
+            loss = loss - warmup * adapt_weight * adaptivity_reward
+            self.log("adaptivity_reward", adaptivity_reward.detach(), on_epoch=True,
                      prog_bar=True, sync_dist=True, logger=True)
 
         adaptivity = getattr(self.audio_model, '_adaptivity', None)
         if adaptivity is not None:
             self.log("adaptivity", adaptivity, on_epoch=True,
                      prog_bar=True, sync_dist=True, logger=True)
+            self.log("adaptivity_l2", adaptivity, on_epoch=True,
+                     prog_bar=False, sync_dist=True, logger=True)
+
+        band_cosine = getattr(self.audio_model, '_band_cosine_offdiag', None)
+        if band_cosine is not None:
+            self.log("band_cosine_offdiag", band_cosine, on_epoch=True,
+                     prog_bar=False, sync_dist=True, logger=True)
+
+        band_eff_rank = getattr(self.audio_model, '_band_eff_rank', None)
+        if band_eff_rank is not None:
+            self.log("band_eff_rank", band_eff_rank, on_epoch=True,
+                     prog_bar=False, sync_dist=True, logger=True)
 
         self.log(
             "train_loss",
