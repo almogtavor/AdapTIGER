@@ -37,6 +37,27 @@ def test_sigreg_near_gaussian():
     print("  PASS: SIGReg near-Gaussian")
 
 
+def test_band_collapse_barrier():
+    """Direct band-collapse loss should spike when all band vectors are identical."""
+    from look2hear.models.sfc import SFCEncoder
+
+    band_widths = [2]*40 + [8]*10 + [20]*8 + [40]*8 + [1]
+    n_freq = sum(band_widths)
+    n_bands = len(band_widths)
+    enc = SFCEncoder(n_freq, n_bands, d_model=128, band_widths=band_widths,
+                     d_inner=16, n_heads=2)
+
+    diverse = torch.randn(n_bands, 16)
+    collapsed = torch.randn(1, 16).expand(n_bands, -1).clone()
+    diverse_loss = enc._band_collapse_barrier(diverse)
+    collapsed_loss = enc._band_collapse_barrier(collapsed)
+    print(f"  Diverse collapse loss:   {diverse_loss.item():.6f}")
+    print(f"  Collapsed collapse loss: {collapsed_loss.item():.6f}")
+    assert collapsed_loss.item() > diverse_loss.item(), "Collapsed features should incur higher loss"
+    assert collapsed_loss.item() > 5.0, "Fully collapsed band features should trigger a large barrier loss"
+    print("  PASS: direct band-collapse barrier")
+
+
 def test_sfc_encoder_with_sigreg():
     """SFCEncoder computes SIGReg loss during training, None during eval."""
     from look2hear.models.sfc import SFCEncoder, build_position_bias
@@ -164,6 +185,7 @@ if __name__ == '__main__':
     tests = [
         test_sigreg_standalone,
         test_sigreg_near_gaussian,
+        test_band_collapse_barrier,
         test_sfc_encoder_with_sigreg,
         test_sfc_encoder_without_sigreg,
         test_sfc_encoder_v12_metrics,

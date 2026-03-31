@@ -179,6 +179,7 @@ class SFCEncoder(nn.Module):
         # Auxiliary losses and metrics.
         self._sigreg_loss = None
         self._band_sigreg_loss = None
+        self._band_collapse_loss = None
         self._adaptivity_reward = None
         self._adaptivity = None
         self._band_cosine_offdiag = None
@@ -231,12 +232,15 @@ class SFCEncoder(nn.Module):
         self._band_cosine_offdiag = torch.stack(offdiag_vals).mean()
         self._band_eff_rank = torch.stack(eff_ranks).mean()
 
-    def _gram_row_sigreg(self, sample_feats):
-        """Apply SIGReg to per-band similarity fingerprints rather than raw features."""
+    def _band_collapse_barrier(self, sample_feats):
+        """Barrier on the worst 5% of pairwise cosine collapses."""
         z = F.normalize(sample_feats, dim=-1, eps=1e-8)
         gram = z @ z.transpose(0, 1)
-        gram = gram - torch.eye(self.n_bands, device=gram.device, dtype=gram.dtype)
-        return self.sigreg(gram)
+        eye = torch.eye(self.n_bands, device=gram.device, dtype=torch.bool)
+        offdiag_sq = gram.masked_select(~eye).pow(2)
+        penalties = -torch.log((1.0 - offdiag_sq).clamp(min=1e-4))
+        topk = max(1, int(torch.ceil(torch.tensor(0.05 * penalties.numel(), device=penalties.device)).item()))
+        return penalties.topk(topk).values.mean()
 
     def forward(self, spec_RI):
         """
@@ -254,6 +258,7 @@ class SFCEncoder(nn.Module):
         x = x.transpose(1, 2)
         self._sigreg_loss = None
         self._band_sigreg_loss = None
+        self._band_collapse_loss = None
         self._adaptivity_reward = None
         self._adaptivity = None
         self._band_cosine_offdiag = None
@@ -270,11 +275,11 @@ class SFCEncoder(nn.Module):
 
         if self.training:
             self._compute_band_metrics(band_feats)
-            if self.sigreg is not None:
-                self.sigreg = torch.stack(
-                    [self._gram_row_sigreg(sample_feats) for sample_feats in band_feats]
-                ).mean()
-                self._sigreg_loss = self._band_sigreg_loss
+            self._band_collapse_loss = torch.stack(
+                [self._band_collapse_barrier(sample_feats) for sample_feats in band_feats]
+            ).mean()
+            self._band_sigreg_loss = self._band_collapse_loss
+            self._sigreg_loss = self._band_collapse_loss
 
             if need_attn_signatures:
                 per_sample = weights.view(B, T, *weights.shape[1:]).mean(dim=1)  # (B, H, K, F)

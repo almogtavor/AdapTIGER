@@ -534,6 +534,7 @@ class TIGER(BaseModel):
         sigreg_n_proj=64,
         sigreg_n_quad=32,
         band_sigreg_target_ratio=0.0,
+        band_collapse_lambda=0.0,
         adaptivity_reg_target_ratio=0.0,
         band_sigreg_warmup_epochs=12,
         adaptivity_reg_warmup_epochs=0,
@@ -572,11 +573,13 @@ class TIGER(BaseModel):
         self.use_sfc = use_sfc
         self.sigreg_lambda = sigreg_lambda
         self.band_sigreg_target_ratio = band_sigreg_target_ratio
+        self.band_collapse_lambda = band_collapse_lambda
         self.adaptivity_reg_target_ratio = adaptivity_reg_target_ratio
         self.band_sigreg_warmup_epochs = band_sigreg_warmup_epochs
         self.adaptivity_reg_warmup_epochs = adaptivity_reg_warmup_epochs
         self._sigreg_loss = None
         self._band_sigreg_loss = None
+        self._band_collapse_loss = None
         self._adaptivity_reward = None
         self._adaptivity = None
         self._band_cosine_offdiag = None
@@ -651,6 +654,7 @@ class TIGER(BaseModel):
             subband_feature = self.sfc_encoder(spec_RI)
             self._sigreg_loss = self.sfc_encoder._sigreg_loss
             self._band_sigreg_loss = self.sfc_encoder._band_sigreg_loss
+            self._band_collapse_loss = self.sfc_encoder._band_collapse_loss
             self._adaptivity_reward = self.sfc_encoder._adaptivity_reward
             self._adaptivity = self.sfc_encoder._adaptivity
             self._band_cosine_offdiag = self.sfc_encoder._band_cosine_offdiag

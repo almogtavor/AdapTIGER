@@ -38,11 +38,11 @@ V9_SEEDS = [
     {"label": "v9-s1339", "ckpt_dir": "TIGER-SFC-v9-3s-205696", "config": "tiger-sfc-v9-3s-seed1339.yml"},
 ]
 
-# v12 seeds (current primary – feature SIGReg + weak adaptivity regularizer)
+# v14 seeds (current primary – top-5% cosine-collapse barrier + weak adaptivity regularizer)
 SFC_SEEDS = [
-    {"label": "v12-s1337", "ckpt_dir": "TIGER-SFC-v12-3s-212398", "config": "tiger-sfc-v12-3s.yml"},
-    {"label": "v12-s1338", "ckpt_dir": "TIGER-SFC-v12-3s-212397", "config": "tiger-sfc-v12-3s-seed1338.yml"},
-    {"label": "v12-s1339", "ckpt_dir": "TIGER-SFC-v12-3s-212396", "config": "tiger-sfc-v12-3s-seed1339.yml"},
+    {"label": "v14-s1337", "ckpt_dir": "TIGER-SFC-v14-3s-213705", "config": "tiger-sfc-v14-3s.yml"},
+    {"label": "v14-s1338", "ckpt_dir": "TIGER-SFC-v14-3s-213704", "config": "tiger-sfc-v14-3s-seed1338.yml"},
+    {"label": "v14-s1339", "ckpt_dir": "TIGER-SFC-v14-3s-213706", "config": "tiger-sfc-v14-3s-seed1339.yml"},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
@@ -225,11 +225,26 @@ def build_baseline_band_assignment(band_widths, n_freq):
 
 
 def plot_fixed_vs_adaptive_row(baseline_assignment, seed_attn, band_widths, epochs, output_path):
-    """Baseline fixed routing vs three adaptive SFC seeds on one input."""
-    fig = plt.figure(figsize=(23, 6))
-    gs = fig.add_gridspec(1, 5, width_ratios=[1, 1, 1, 1, 0.05], wspace=0.18)
-    axes = [fig.add_subplot(gs[0, i]) for i in range(4)]
-    cax = fig.add_subplot(gs[0, 4])
+    """Baseline fixed routing vs three adaptive SFC seeds on one input.
+
+    Top row shows raw averaged attention mass.
+    Bottom row rescales each query row to [0, 1] and marks the argmax bin,
+    which makes the dominant frequency per query directly comparable to the
+    hard 0/1 baseline routing.
+    """
+
+    def row_max_normalize(matrix):
+        denom = np.maximum(matrix.max(axis=1, keepdims=True), 1e-8)
+        return matrix / denom
+
+    fig = plt.figure(figsize=(23, 10))
+    gs = fig.add_gridspec(
+        2, 5, width_ratios=[1, 1, 1, 1, 0.05], hspace=0.18, wspace=0.18
+    )
+    axes_top = [fig.add_subplot(gs[0, i]) for i in range(4)]
+    axes_bottom = [fig.add_subplot(gs[1, i]) for i in range(4)]
+    cax_top = fig.add_subplot(gs[0, 4])
+    cax_bottom = fig.add_subplot(gs[1, 4])
     panels = [("Baseline TIGER\nfixed band routing", baseline_assignment)]
     for idx, attn in enumerate(seed_attn):
         panels.append((f"{SFC_SEEDS[idx]['label']} @ ep{epochs[idx]}", attn))
@@ -240,9 +255,12 @@ def plot_fixed_vs_adaptive_row(baseline_assignment, seed_attn, band_widths, epoc
         ["#ffffff", "#ffe08a", "#ff9f43", "#ef4444", "#7f1d1d"],
         N=256,
     )
-    mappable = None
-    for idx, (ax, (title, matrix)) in enumerate(zip(axes, panels)):
-        im = ax.imshow(
+    raw_mappable = None
+    norm_mappable = None
+    for idx, ((title, matrix), ax_top, ax_bottom) in enumerate(
+        zip(panels, axes_top, axes_bottom)
+    ):
+        im = ax_top.imshow(
             matrix,
             aspect="auto",
             cmap=cmap,
@@ -251,33 +269,59 @@ def plot_fixed_vs_adaptive_row(baseline_assignment, seed_attn, band_widths, epoc
             vmin=0,
             vmax=vmax,
         )
-        mappable = im
+        raw_mappable = im
+        matrix_norm = row_max_normalize(matrix)
+        im_norm = ax_bottom.imshow(
+            matrix_norm,
+            aspect="auto",
+            cmap=cmap,
+            interpolation="nearest",
+            origin="lower",
+            vmin=0,
+            vmax=1.0,
+        )
+        norm_mappable = im_norm
         cum = 0
         for width in band_widths:
             cum += int(width)
-            ax.axvline(cum - 0.5, color="cyan", linewidth=0.4, alpha=0.35)
-        ax.set_title(title, fontsize=11, fontweight="bold")
-        ax.set_xlabel("Frequency bin", fontsize=10)
+            ax_top.axvline(cum - 0.5, color="cyan", linewidth=0.4, alpha=0.35)
+            ax_bottom.axvline(cum - 0.5, color="cyan", linewidth=0.4, alpha=0.35)
+        argmax_bins = np.argmax(matrix, axis=1)
+        ax_bottom.scatter(
+            argmax_bins,
+            np.arange(matrix.shape[0]),
+            s=9,
+            c="#00e5ff",
+            marker="o",
+            linewidths=0,
+            alpha=0.9,
+        )
+        ax_top.set_title(title, fontsize=11, fontweight="bold")
+        ax_bottom.set_xlabel("Frequency bin", fontsize=10)
         if idx == 0:
-            ax.set_ylabel("Band index (k)", fontsize=10)
+            ax_top.set_ylabel("Band index (k)\nraw mass", fontsize=10)
+            ax_bottom.set_ylabel("Band index (k)\nrow-max normalized", fontsize=10)
         else:
-            ax.tick_params(labelleft=False)
+            ax_top.tick_params(labelleft=False)
+            ax_bottom.tick_params(labelleft=False)
 
-    cbar = fig.colorbar(mappable, cax=cax)
-    cbar.set_label("Weight / assignment value")
+    cbar_top = fig.colorbar(raw_mappable, cax=cax_top)
+    cbar_top.set_label("Raw weight / assignment")
+    cbar_bottom = fig.colorbar(norm_mappable, cax=cax_bottom)
+    cbar_bottom.set_label("Row-normalized weight")
     fig.suptitle(
         "Fixed TIGER vs Adaptive SFC Attention on the Same Input\n"
-        "(left is identical for every input; right panels should change across inputs if adaptivity works)",
+        "Top: raw averaged attention. Bottom: per-query normalized attention with dominant-bin markers.",
         fontsize=14,
         fontweight="bold",
         y=1.03,
     )
-    fig.subplots_adjust(top=0.83, left=0.055, right=0.96, bottom=0.12)
+    fig.subplots_adjust(top=0.89, left=0.055, right=0.96, bottom=0.08)
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
     plt.savefig(pdf_path, bbox_inches="tight")
     plt.close(fig)
-    print(f"Saved fixed-vs-adaptive row: {output_path}")
+    print(f"Saved fixed-vs-adaptive comparison: {output_path}")
 
 
 def effective_widths_from_attn(attn_weights, threshold=0.90):

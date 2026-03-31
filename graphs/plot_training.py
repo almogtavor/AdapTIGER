@@ -220,6 +220,42 @@ EXPERIMENTS = [
         "marker": "H",
         "jobs": [212396],
     },
+    {
+        "label": "AdapTIGER v13 (seed=1337)",
+        "color": "#14B8A6",
+        "marker": "h",
+        "jobs": [212461],
+    },
+    {
+        "label": "AdapTIGER v13 (seed=1338)",
+        "color": "#0F766E",
+        "marker": "h",
+        "jobs": [212462],
+    },
+    {
+        "label": "AdapTIGER v13 (seed=1339)",
+        "color": "#115E59",
+        "marker": "h",
+        "jobs": [212463],
+    },
+    {
+        "label": "AdapTIGER v14 (seed=1337)",
+        "color": "#F97316",
+        "marker": "P",
+        "jobs": [213705],
+    },
+    {
+        "label": "AdapTIGER v14 (seed=1338)",
+        "color": "#C2410C",
+        "marker": "P",
+        "jobs": [213704],
+    },
+    {
+        "label": "AdapTIGER v14 (seed=1339)",
+        "color": "#7C2D12",
+        "marker": "P",
+        "jobs": [213706],
+    },
 ]
 
 

@@ -131,12 +131,28 @@ class AudioLightningModule(pl.LightningModule):
 
         band_sigreg_loss = getattr(self.audio_model, '_band_sigreg_loss', None)
         band_target_ratio = getattr(self.audio_model, 'band_sigreg_target_ratio', 0.0)
-        if band_sigreg_loss is not None and band_target_ratio > 0:
+        band_fixed_lambda = getattr(self.audio_model, 'band_collapse_lambda', 0.0)
+        if band_sigreg_loss is not None and band_fixed_lambda > 0:
+            warmup_epochs = max(0, int(getattr(self.audio_model, 'band_sigreg_warmup_epochs', 12)))
+            warmup = 1.0 if warmup_epochs == 0 else min(1.0, self.current_epoch / warmup_epochs)
+            loss = loss + warmup * band_fixed_lambda * band_sigreg_loss
+            self.log("band_collapse_lambda", torch.tensor(band_fixed_lambda, device=loss.device),
+                     on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
+            self.log("band_collapse_weighted", (warmup * band_fixed_lambda * band_sigreg_loss).detach(),
+                     on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
+            self.log("band_sigreg_loss", band_sigreg_loss.detach(), on_epoch=True,
+                     prog_bar=True, sync_dist=True, logger=True)
+        elif band_sigreg_loss is not None and band_target_ratio > 0:
             warmup_epochs = max(0, int(getattr(self.audio_model, 'band_sigreg_warmup_epochs', 12)))
             warmup = 1.0 if warmup_epochs == 0 else min(1.0, self.current_epoch / warmup_epochs)
             band_weight = band_target_ratio * self._loss_ema / (band_sigreg_loss.detach() + 1e-6)
             loss = loss + warmup * band_weight * band_sigreg_loss
             self.log("band_sigreg_loss", band_sigreg_loss.detach(), on_epoch=True,
+                     prog_bar=True, sync_dist=True, logger=True)
+
+        band_collapse_loss = getattr(self.audio_model, '_band_collapse_loss', None)
+        if band_collapse_loss is not None:
+            self.log("band_collapse_loss", band_collapse_loss.detach(), on_epoch=True,
                      prog_bar=True, sync_dist=True, logger=True)
 
         adaptivity_reward = getattr(self.audio_model, '_adaptivity_reward', None)

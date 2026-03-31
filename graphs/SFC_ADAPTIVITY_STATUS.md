@@ -4,10 +4,603 @@
 Make the SFC cross-attention encoder **input-adaptive**: attention weights should visibly vary across different input audio samples, as described in the SFC paper (input_adaptive_SFC/).
 
 ## Adaptivity Metric
-- Compute attention weights on 20 test samples
-- Per-band std across samples → mean = `adaptivity_mean`, top-10 = `adaptivity_top10`
-- Target: `adaptivity_top10 > 0.005` (visible spread in interpretability plots)
+- Compute time-averaged attention weights on held-out test samples
+- Cross-input adaptivity is measured from sample-to-sample variation, not frame-to-frame variation
+- Current scalar metric: `adaptivity_l2 = ||a_current - mean(buffer)||_2 / sqrt(H*K*F)` during training
+- Offline analysis uses the same cross-input idea on a held-out set (`check_adaptivity.py`)
 - Script: `python check_adaptivity.py <checkpoint_dir>`
+
+## What Changed Between v11 and v12
+
+This transition was much larger than a hyperparameter sweep. The core encoder/decoder backbone stayed the same, but the interpretation of what the auxiliary losses should regularize changed substantially.
+
+### What stayed the same
+
+The forward architecture of the SFC path was intentionally preserved:
+
+- `d_inner=48`
+- `n_heads=2`
+- the same `Conv1d -> GELU -> Conv1d -> RMSNorm1d` input projection
+- the same cross-attention from `K=67` band queries to `F=321` frequency keys/values
+- the same SwiGLU FFN with residual connection
+- the same learned log-compressed position bias
+- the same SFC decoder path back from bands to frequencies
+
+So v12 was **not** a new encoder topology. It was a redesign of what we measure and what we regularize.
+
+### v11 objective: one inter-sample SIGReg on attention signatures
+
+v11 used one auxiliary objective, conceptually:
+
+- take attention weights
+- summarize them into an inter-sample signature
+- use `SIGReg` to make those signatures diverse across recent inputs
+
+The intended idea was sound: if different mixtures produce different attention patterns, then the encoder is adaptive.
+
+But that single objective mixed together two different goals:
+
+1. **Input adaptivity**
+   Different inputs should produce different attention maps.
+2. **Band diversity / anti-collapse**
+   Within one input, the 67 band outputs should carry different information.
+
+Those are distinct questions. v11 tried to get both “for free” from one attention-level diversity term.
+
+### Why that became a problem
+
+The separator does not consume attention weights directly. It consumes the post-attention, post-FFN band features:
+
+- encoder attention output: `(B*T, K, d_inner)`
+- after FFN residual: `(B*T, K, d_inner)`
+- reshaped and time-averaged analysis view: `(B, K, d_inner)`
+
+That means there are two places collapse can happen:
+
+1. **Attention-level collapse**
+   Different inputs produce nearly the same attention pattern.
+2. **Feature-level collapse**
+   Even if attention varies a bit, the resulting 67 band feature vectors are still nearly duplicates.
+
+v11 only regularized the first space strongly. It assumed that if attention diversified, the band features would diversify too. The later interpretability plots showed that assumption was false.
+
+### What v12 changed conceptually
+
+v12 explicitly split the objectives:
+
+- **Adaptivity** should be measured and weakly encouraged at the attention-signature level.
+- **Band diversity** should be measured and strongly encouraged at the band-feature level.
+
+This was the key conceptual shift.
+
+Instead of one ambiguous auxiliary term, v12 introduced:
+
+1. **A corrected adaptivity metric**
+2. **A weak adaptivity reward**
+3. **A separate band-diversity SIGReg**
+
+### 1. Training-time adaptivity metric was redefined
+
+Before v12, the training logs were conflating intra-sample temporal variability with inter-sample adaptivity. In other words, the metric was closer to:
+
+- "does the same input fluctuate across time?"
+
+What we actually wanted was:
+
+- "do different input mixtures produce different attention patterns?"
+
+So v12 changed the measurement pipeline to:
+
+1. Compute attention weights with shape `(B*T, H, K, F)`
+2. Reshape to `(B, T, H, K, F)`
+3. Average over time to get one signature per input:
+   `per_sample = mean_t(attn)` with shape `(B, H, K, F)`
+4. Flatten to `(B, H*K*F)`
+5. Compare the current sample to the mean of a short FIFO queue of previous samples
+
+The scalar logged during training became:
+
+`adaptivity_l2 = ||a_current - mean(buffer)||_2 / sqrt(H*K*F)`
+
+This was a major change because it aligned the training metric with the offline held-out notion of adaptivity in `check_adaptivity.py`.
+
+### 2. v12 added a weak adaptivity reward instead of attention SIGReg
+
+Once the adaptivity metric was fixed, v12 stopped using `SIGReg` as the main adaptivity regularizer and switched to a simpler reward:
+
+- larger distance from the recent queue mean = more adaptivity
+- this term is subtracted from the loss as a weak reward
+
+So the model is gently encouraged to produce attention signatures that differ across recent inputs, but without forcing those signatures to match a full Gaussian target.
+
+This was intentionally weak because the objective was not to make attention maximally random. The objective was only to prevent the model from becoming input-invariant.
+
+#### What the adaptivity regularizer is actually doing
+
+For one training sample, the encoder computes a time-averaged attention signature:
+
+- `weights`: `(B*T, H, K, F)`
+- reshaped: `(B, T, H, K, F)`
+- time-averaged: `per_sample = mean_t(weights)` with shape `(B, H, K, F)`
+- flattened: `a_current in R^(H*K*F)`
+
+A short FIFO queue stores recent detached attention signatures from previous inputs. Let the queue mean be `a_ref`. The adaptivity reward is:
+
+`adaptivity_l2 = ||a_current - a_ref||_2 / sqrt(H*K*F)`
+
+This directly measures:
+
+- "how different is the current input's attention strategy from recent inputs?"
+
+The training loss uses this as a **reward**, not a penalty:
+
+- larger `adaptivity_l2` lowers the total loss slightly
+- smaller `adaptivity_l2` means the attention map is drifting back toward an input-invariant template
+
+Why this is weak by design:
+
+- it does not force attention to match any target distribution
+- it does not require all inputs to be maximally far apart
+- it only prevents the trivial solution where every mixture produces essentially the same attention map
+
+Why a short queue is important:
+
+- if the model falls into a bad regime, recovery should be possible within a small number of steps
+- a very large queue would make the reference too stale and could anchor training to old behavior
+
+So the adaptivity regularizer is best understood as a small anti-invariance term, not as the main anti-collapse mechanism.
+
+### 3. v12 moved anti-collapse regularization to band features
+
+This was the largest architectural/optimization change in spirit.
+
+Instead of regularizing attention signatures, v12 regularized the actual band features seen by the separator:
+
+- after cross-attention and FFN residual
+- time-averaged to `(B, K, d_inner)`
+- one `SIGReg` applied per sample to the `K x d_inner` matrix
+
+This asked:
+
+- "do the 67 bands occupy a rich cloud in 48-D feature space?"
+
+The motivation was direct: the separator consumes band features, not attention maps, so if those features collapse, separation quality suffers regardless of how interesting the attention plots look.
+
+### 4. v12 added explicit collapse diagnostics
+
+To make the new feature-space objective observable, v12 also started logging:
+
+- `band_cosine_offdiag`
+  Mean off-diagonal cosine similarity between the 67 band feature vectors
+- `band_eff_rank`
+  Effective rank of the `K x d_inner` band feature matrix
+
+These two metrics gave a much more honest view of whether the representation fed into the separator was actually diverse.
+
+### 5. v12 changed the loss scaling strategy
+
+v11 used the older `sigreg_lambda` style. v12 changed to ratio-based scaling for both auxiliary terms:
+
+- `band_sigreg_target_ratio`
+- `adaptivity_reg_target_ratio`
+
+Both are scaled by an EMA of the absolute separation loss. That means the auxiliary objectives are expressed as target fractions of the main task loss rather than as absolute coefficients.
+
+This matters technically because it made the two new regularizers comparable across runs and less sensitive to the raw magnitude of the auxiliary loss.
+
+### Net effect of the v11 to v12 change
+
+The cleanest summary is:
+
+- **v11** had one attention-level diversity idea trying to do multiple jobs.
+- **v12** separated the jobs into:
+  - cross-input adaptivity at the attention-signature level
+  - anti-collapse at the band-feature level
+
+That decomposition was correct and important. The failure of v12 was not that the decomposition was wrong. The failure was that the specific anti-collapse geometry chosen for the band-feature `SIGReg` was still too permissive.
+
+## v12 Postmortem (2026-03-31)
+
+v12 introduced the right decomposition of objectives but the wrong anti-collapse geometry:
+
+1. **Adaptivity metric fixed.** Training no longer logs frame-to-frame variation from one sample. It logs cross-input attention change using a short FIFO queue of time-averaged attention signatures.
+2. **Weak adaptivity regularizer behaved as intended.** The `adaptivity_l2` reward was stable and nontrivial from epoch 0, typically around `0.007-0.018` across the three seeds.
+3. **Band diversity regularizer did not target the actual failure mode well enough.** v12 applied `SIGReg` to the raw `K x d_inner` post-FFN band feature matrix. This was supposed to spread band features in 48-D space, but it still allowed a blockwise prototype solution: many bands became near-duplicates of a few template directions.
+
+### What we observed in the first 2 epochs
+
+From the three v12 jobs:
+
+| Job | Seed | epoch 0 val | epoch 1 val | band_sigreg_loss epoch 0 → 1 | band_cosine_offdiag epoch 0 → 1 | band_eff_rank epoch 0 → 1 |
+|-----|------|-------------|-------------|-------------------------------|----------------------------------|---------------------------|
+| 212398 | 1337 | -1.535 | running | 0.1117 | 0.8846 | 2.17 |
+| 212397 | 1338 | -1.097 | -1.168 | 0.1588 → 0.1062 | 0.7249 → 0.7443 | 1.89 → 2.65 |
+| 212396 | 1339 | -1.019 | -1.870 | 0.0857 → 0.0519 | 0.7834 → 0.8166 | 2.50 → 3.19 |
+
+The raw `band_sigreg_loss` dropped quickly, but the actual diversity diagnostics remained poor:
+
+- `band_cosine_offdiag` stayed very high (`~0.72-0.88`)
+- `band_eff_rank` stayed very low (`~1.9-3.2` out of 67)
+- the cosine heatmap showed large repeated blocks rather than a healthy diffuse matrix
+
+This means v12 found a cheap way to satisfy raw-feature `SIGReg` without solving the real redundancy problem seen by the separator.
+
+### Why raw-feature SIGReg failed
+
+The v12 regularizer asked:
+
+- "Do the 67 band feature vectors look roughly isotropic / Gaussian in feature space?"
+
+But the real failure mode was:
+
+- "Do many bands share the same similarity pattern and collapse into a few repeated prototypes?"
+
+Those are not the same question.
+
+In practice, raw-feature `SIGReg` strongly rejects total collapse, but it does **not** strongly reject:
+
+- repeated prototype bands
+- large positive-correlation blocks
+- sign-flipped or anti-correlated blocks
+
+We confirmed this directly with a synthetic sanity check:
+
+- Gaussian random cloud: `SIGReg ≈ 0.0035`
+- Basis vectors plus duplicates: `SIGReg ≈ 0.0041`
+- Fully collapsed cloud: `SIGReg ≈ 0.212`
+
+So duplicated-prototype structure is "good enough" for raw-feature `SIGReg`, even though it is clearly bad in the cosine plot.
+
+### Plotting bug discovered during v12
+
+While diagnosing v12 we also found that the seed-comparison plot initially aliased all three v12 seeds to the latest checkpoint directory because it resolved by shared prefix only. This was fixed by pinning the three v12 seed entries to their explicit SLURM job IDs:
+
+- `212398` → seed 1337
+- `212397` → seed 1338
+- `212396` → seed 1339
+
+After fixing that bug, the plot still showed the same qualitative failure: blockwise collapse rather than healthy band diversity.
+
+### v13 change
+
+v13 keeps the weak cross-input adaptivity reward from v12, but replaces the single band `SIGReg` target:
+
+- **v12:** `SIGReg` on raw post-FFN band features `(K x d_inner)`
+- **v13:** `SIGReg` on normalized **Gram rows**
+
+For one sample:
+
+1. Normalize band features: `Z = normalize(band_feats)` with shape `(K, D)`
+2. Build similarity matrix: `G = Z Z^T` with shape `(K, K)`
+3. Zero self-similarity: `G = G - I`
+4. Apply **one** `SIGReg` to the rows of `G`
+
+Each row of `G` is a "relationship fingerprint" for one band: how similar that band is to every other band. If many bands are duplicates, many rows of `G` are duplicates too. This makes the block-collapse failure mode visible to `SIGReg` in a way raw features did not.
+
+## What Changed Between v12 and v13
+
+This transition is much narrower than v11 to v12. The overall objective decomposition from v12 was kept. What changed was the geometry of the band-diversity regularizer.
+
+### What stayed the same from v12
+
+v13 keeps all of the following exactly the same:
+
+- the encoder/decoder forward architecture
+- `d_inner=48`
+- `n_heads=2`
+- the cross-input adaptivity metric
+- the short FIFO queue of previous attention signatures
+- the weak adaptivity reward based on `adaptivity_l2`
+- the auxiliary-loss target ratios
+- the 12-epoch warmup for the band-diversity term
+- the logging of `band_cosine_offdiag` and `band_eff_rank`
+
+So v13 is not a new model family. It is a surgical replacement of one regularization target.
+
+### What v12 was actually regularizing
+
+In v12, for one input sample, we formed:
+
+- `band_feats` with shape `(K, D)` where `K=67` and `D=d_inner=48`
+
+Then we applied `SIGReg(band_feats)`.
+
+That asks:
+
+- "Do these 67 points look like an isotropic Gaussian cloud in 48-D?"
+
+This seems reasonable at first, because a collapsed set of features should not look isotropic.
+
+The loophole is that `SIGReg` on raw features mostly cares about whether the point cloud spreads across dimensions. It does **not** directly care whether many bands are copies of a few prototypes. A model can spread points across several directions while still assigning many bands to the same few templates.
+
+### The concrete failure mode we saw in v12
+
+The cosine plot showed a block structure:
+
+- groups of bands with cosine similarity near `+1`
+- other groups strongly anti-correlated
+- very low effective rank relative to `K=67`
+
+That means the model was not producing 67 distinct band identities. It was producing a small number of prototype band types and reusing them across many bands.
+
+From the separator's perspective, this is still a severe collapse, because many of the 67 channels carry redundant information.
+
+### Why v13 switched to Gram rows
+
+To target that exact redundancy pattern, v13 changes the object passed into `SIGReg`.
+
+For one sample:
+
+1. Start from band features `X` of shape `(K, D)`
+2. L2-normalize rows to get `Z`
+3. Compute the Gram matrix `G = Z Z^T`, shape `(K, K)`
+4. Remove the diagonal by subtracting the identity
+5. Apply `SIGReg` to the **rows** of `G`
+
+Now each "sample" seen by `SIGReg` is not a raw band vector. It is a **similarity fingerprint**:
+
+- row `i` tells us how band `i` relates to all other bands
+
+This changes the question from:
+
+- "Are the band vectors spread out?"
+
+to:
+
+- "Does each band have a distinct relation to the rest of the band system?"
+
+That is much closer to the actual failure mode.
+
+### What the updated SIGReg is actually doing
+
+The v13 `SIGReg` still uses only one regularizer, but it now sees a different representation.
+
+For one sample, let:
+
+- `X in R^(K x D)` be the time-averaged post-FFN band features
+- `Z = normalize(X)` row-wise
+- `G = Z Z^T - I` be the off-diagonal band similarity matrix
+
+Then each row `G_i in R^K` is treated as one sample for `SIGReg`.
+
+Interpretation:
+
+- `G_i[j]` says how similar band `i` is to band `j`
+- row `i` is therefore a full relational fingerprint of band `i`
+- if many bands are duplicates, many rows of `G` are duplicates too
+
+This is why the updated `SIGReg` is more aligned with the cosine heatmap:
+
+- the cosine heatmap visualizes pairwise band relations
+- Gram-row `SIGReg` regularizes those relations directly
+
+What it encourages:
+
+- each band should have a distinct relation to the rest of the band system
+- the set of relation fingerprints should not collapse to a few repeated prototypes
+- large positive-correlation blocks should be harder to maintain
+
+What it does **not** enforce:
+
+- exact orthogonality between all bands
+- non-overlapping frequency support
+- a literal Gaussian shape over band index
+
+The "isotropic Gaussian" target is in the space of relation fingerprints, not in frequency order. In other words, it is not saying:
+
+- low-frequency bands should be one side of a bell curve
+- high-frequency bands should be the other side
+
+Instead it is saying:
+
+- the collection of band-to-band relation patterns should occupy a healthy, non-degenerate region of feature space
+
+That is the crucial difference between v12 and v13:
+
+- **v12:** `SIGReg` could be satisfied by a few spread-out prototypes reused across many bands
+- **v13:** reusing the same prototypes makes the Gram rows repeat, so the same loophole is much less attractive
+
+### Why this is a better match to the cosine heatmap
+
+The cosine heatmap is already a visualization of pairwise band relations. v13 makes the regularizer operate on the same relational object.
+
+If two bands are duplicates, then:
+
+- their raw feature vectors are similar
+- their cosine rows are also similar
+- their Gram rows are near-duplicates
+
+If a whole block of bands collapses into the same prototype, then the corresponding rows of `G` also collapse into repeated fingerprints. That makes blockwise collapse much harder for `SIGReg` to treat as "good enough".
+
+### Why v13 still uses only one SIGReg
+
+We deliberately did **not** add a second band regularizer. v13 still uses one `SIGReg` term for band diversity, but it is applied to a better representation of the same phenomenon.
+
+This matters for interpretation:
+
+- the regularization budget is still concentrated in one anti-collapse term
+- if v13 behaves differently from v12, the reason is mainly the target geometry, not stacking extra penalties
+
+### Net effect of the v12 to v13 change
+
+The cleanest summary is:
+
+- **v12** asked whether the 67 band vectors formed a healthy cloud in feature space
+- **v13** asks whether the 67 bands have distinct similarity fingerprints relative to one another
+
+So v13 keeps the same decomposition:
+
+- adaptivity on attention signatures
+- diversity on band representations
+
+but makes the diversity term relation-aware instead of raw-feature-aware.
+
+## v13 Postmortem (2026-03-31, early)
+
+The Gram-row idea was directionally better than raw-feature `SIGReg`, but it still did not line up tightly enough with the actual red cosine-plot failure.
+
+Measured on the same extracted `K x d_inner` band features used by `sfc_band_cosine_similarity.png`:
+
+| Run | Epoch | plot barrier on avg feats | sample barrier mean | offdiag cosine mean | top-5% abs cosine mean | Verdict |
+|-----|-------|----------------------------|---------------------|---------------------|------------------------|---------|
+| baseline-3s (197127) | converged | **0.199** | **0.195** | **0.112** | **0.419** | healthy reference |
+| v13 s1338 (212462) | 14 | **5.740** | **5.808** | **0.884** | **0.9975** | severe grouped collapse |
+| v13 s1339 (212463) | 14 | **5.642** | **5.554** | **0.912** | **0.9979** | severe grouped collapse |
+
+What happened:
+
+- the raw `SIGReg` scalar could still look "reasonable" while the actual cosine matrix remained nearly saturated
+- relation-aware `SIGReg` improved alignment somewhat, but not enough to make the worst few duplicate band pairs prohibitively expensive
+- the dominant failure mode was no longer "all bands identical" but "collapsed in groups," and the worst 5% of pairwise cosine values were still almost exactly 1
+
+Conclusion:
+
+- **v13 is a failed intermediate step**
+- it exposed the right diagnosis: the loss must attack the **worst pairwise collapses directly**
+- this motivated **v14**, which drops band `SIGReg` entirely and uses a fixed-lambda top-5% cosine-collapse barrier
+
+## v14 Interim Readout (2026-04-01)
+
+v14 is the first version that clearly fixes the catastrophic "all red" band-collapse mode in the training dynamics without simply hiding it behind a misleading auxiliary scalar.
+
+At the current checkpoints:
+
+| Run | Epoch | val_loss | top-k barrier (sample mean) | smoothness loss (sample mean) | feature SIGReg (sample mean) | offdiag cosine mean | eff rank (sample mean) | adaptivity_l2 queue mean |
+|-----|-------|----------|------------------------------|-------------------------------|------------------------------|---------------------|------------------------|--------------------------|
+| baseline-3s (197127) | converged | n/a | **0.195** | **0.0178** | **0.0063** | **0.111** | **56.5** | n/a |
+| v14 s1337 (213705) | 9 | -6.513 | 1.730 | 0.0530 | 0.0313 | 0.293 | 14.8 | 0.0071 |
+| v14 s1338 (213704) | 8 | -4.955 | 1.293 | 0.0314 | 0.0169 | 0.189 | 20.6 | 0.0077 |
+| v14 s1339 (213706) | 9 | -5.958 | 1.449 | 0.0830 | 0.0228 | 0.363 | 17.2 | 0.0085 |
+
+Version averages:
+
+| Version | feature SIGReg | top-k barrier | smoothness loss | offdiag cosine mean | eff rank | adaptivity_l2 |
+|---------|----------------|---------------|-----------------|---------------------|----------|---------------|
+| baseline | **0.0063** | **0.195** | **0.0178** | **0.111** | **56.5** | n/a |
+| v12 | 0.0714 | 6.4217 | 0.1964 | 0.2775 | 4.7 | 0.0098 |
+| v13 | 0.0530 | 5.8889 | 0.5547 | 0.8473 | 4.7 | 0.0100 |
+| v14 | **0.0236** | **1.4909** | **0.0558** | **0.2820** | **17.5** | **0.0078** |
+
+Interpretation:
+
+- **v14 is a real geometric improvement.** The catastrophic grouped-collapse regime from v13 (`top-k ~5.9`, `eff_rank ~4.7`) is gone.
+- **v14 is still not baseline.** Every band-geometry regularizer remains worse than the healthy hard-split reference:
+  - top-k barrier is still ~7.6x baseline on average
+  - feature `SIGReg` is still ~3.7x baseline on average
+  - smoothness loss is still ~3.1x baseline on average
+- **Mean off-diagonal cosine is not sufficient by itself.** v12 and v14 have similar version-average mean cosine (`~0.28`), but v14 is much better on top-k barrier and smoothness. This means v14 has removed the worst duplicate pairs without yet reaching the baseline's overall geometry.
+- **Adaptivity did not increase with v14.** The queue-based `adaptivity_l2` is slightly lower in v14 than in v12/v13. So the main remaining gap is not "more attention adaptivity at all costs"; it is still mostly about the internal band geometry.
+
+## Side Regularizer Study (2026-04-01)
+
+To avoid changing training code blindly, a side analysis script was added:
+
+- `python graphs/analyze_band_regularizers.py`
+
+and a synthetic role-separation test:
+
+- `python test_band_regularizers.py`
+
+The current candidate losses are:
+
+1. `L_sigreg(features)` for global isotropic spread
+2. `L_topk(features)` for worst-pair collapse
+3. `L_smooth(features)` for neighborhood structure
+4. the current attention-signature `adaptivity_l2`
+
+### What the synthetic test showed
+
+The synthetic test intentionally compared four cases:
+
+- a smooth ordered band chain
+- the same chain after randomly shuffling band order
+- a fully collapsed set of identical band vectors
+- a Gaussian random cloud
+
+Observed behavior:
+
+- `SIGReg` strongly rejects total collapse
+- `top-k` strongly rejects total collapse
+- both are largely **permutation-insensitive**
+- `L_smooth` strongly prefers the ordered chain over the shuffled one
+
+This matters because the user requirement is not only:
+
+- "don't collapse"
+
+but also:
+
+- "band `k` should relate to band `k+1` more smoothly than to a faraway band"
+
+`SIGReg` and top-k do not encode that order information by themselves.
+
+### What the checkpoint study showed
+
+The checkpoint study was even more informative than the synthetic test:
+
+1. **Feature `SIGReg` is not useless.**
+   It clearly separates baseline / v14 / v12 / v13:
+   - baseline: `0.0063`
+   - v14 avg: `0.0236`
+   - v13 avg: `0.0530`
+   - v12 avg: `0.0714`
+
+   So `SIGReg` on features *does* capture a meaningful part of the geometry story.
+
+2. **Feature `SIGReg` is still not enough on its own.**
+   v13 has better feature `SIGReg` than v12, yet much worse smoothness and a far redder cosine matrix:
+   - v12 smoothness avg: `0.196`
+   - v13 smoothness avg: `0.555`
+
+   This is a concrete example of why low `SIGReg` alone does not guarantee the band relation matrix is healthy.
+
+3. **The top-k barrier is the best detector of catastrophic duplicates.**
+   It is the term that most clearly distinguishes the grouped-collapse v13 regime from the current v14 regime:
+   - v13 avg: `5.889`
+   - v14 avg: `1.491`
+
+4. **The smoothness loss adds genuinely new information.**
+   It is the only term here that directly measures whether band similarity decays sensibly with band distance.
+   It also explains why the v14 cosine plots can still look "too red" even after the worst duplicate pairs have been reduced.
+
+### Current conclusion on the four regularizers
+
+- **`L_topk` should stay.**
+  It is doing the most important job right now: preventing catastrophic duplicate band pairs.
+
+- **`L_sigreg(features)` is a plausible secondary term.**
+  It does carry useful signal on real checkpoints, but it does **not** encode band order, so it should not be trusted as the only band regularizer.
+
+- **`L_smooth(features)` is the missing order-aware term.**
+  If the goal is not just "spread out" but also "smoothly local band structure," this is the term that captures that desideratum.
+
+- **The current adaptivity reward should stay weak.**
+  The current data does not suggest that attention-signature adaptivity is the bottleneck preventing v14 from matching baseline separation.
+
+### Should v14 just anneal more?
+
+Probably **not** as the first move.
+
+Why:
+
+- v14 already uses a 12-epoch warmup
+- the geometric metrics improved sharply during that warmup
+- by epoch 8-9 the band barrier is no longer dominating the run; it is contributing about `0.11-0.18` to the loss, not overwhelming it
+- the remaining gap to baseline is not simply "still catastrophically collapsed but not trained long enough"
+
+A longer / slower anneal might make optimization gentler, but the checkpoint study suggests the next meaningful improvement is more likely to come from **adding the missing smoothness prior** than from relying on annealing alone.
+
+### Should training go back to only raw-feature SIGReg?
+
+Current evidence says **no**.
+
+The best argument against that is empirical:
+
+- v12 already tried raw-feature `SIGReg` as the main band regularizer
+- its feature `SIGReg` numbers are not terrible in absolute terms
+- but its top-k barrier and effective rank stayed very bad
+
+So raw-feature `SIGReg` is useful as a *measurement* and maybe as a *secondary term*, but not as a sufficient standalone fix.
 
 ## Architecture Versions
 
@@ -23,6 +616,9 @@ Make the SFC cross-attention encoder **input-adaptive**: attention weights shoul
 | v8 | 204501 | 16 | 2 | ~662K | EMA + SIGReg on weights (λ=0.01) | 18 | 0.000053 | Killed. λ too weak, d=16 bottleneck. |
 | v9 | 205626/28/96 | 32 | 2 | 681K | log1p(P) + RMSNorm + SIGReg 10% | 26-27 | 0.0026 | **Done.** 3 seeds. Best SI-SDRi=11.67 (s1338). |
 | **v10** | **206785** | **48** | **2** | **681K** | **log1p(P) + RMSNorm + SIGReg 10%** | **23 (running)** | **TBD** | **Training. d_head 16→24. Fix rank collapse.** |
+| v12 | 212396/97/98 | 48 | 2 | ~734K | weak adaptivity reward + raw-feature SIGReg | 0-1 | 0.009-0.018 (`adaptivity_l2`) | **Failed.** Raw-feature SIGReg allowed blockwise prototype collapse. |
+| **v13** | **212461/62/63** | **48** | **2** | **~734K** | **weak adaptivity reward + Gram-row SIGReg** | **14** | **TBD** | **Failed early.** Gram-row `SIGReg` still allowed grouped collapse (`top5 barrier ~5.6-5.7`, `offdiag cos ~0.88-0.91`). |
+| **v14** | **213704/05/06** | **48** | **2** | **~734K** | **weak adaptivity reward + top-5% cosine barrier, fixed `lambda=0.333`** | **8-9** | **0.0071-0.0085 (`adaptivity_l2`)** | **Promising, not done.** Catastrophic duplicate collapse is largely fixed, but the geometry is still not baseline-level and the val gap remains. |
 
 ## Adaptivity Trend (adapt_top10 over epochs)
 
@@ -198,3 +794,34 @@ Ran same test audio through baseline (157735, converged) and v9 s1338 (ep4). Ext
 - Paper: FFN with SwiGLU after cross-attention → we have none
 - Paper: Conv2D + RMS Norm → we use Conv1d + RMSNorm1d (v9+)
 - Paper: ~5.8M encoder+decoder params → v6 has 681K (83% of baseline 822K)
+
+
+In the sense you mean, a longer anneal is a sensible idea.
+
+Right now the 12-epoch linear warmup is not actually very gentle, because the raw top-k loss starts near its ceiling. In v14, the weighted band term is already substantial by epoch 1-3. For example, on seed `1338` it was about `0.256` at epoch 1, `0.511` at epoch 2, and `0.767` at epoch 3, while train loss was only around `-3` to `-3.4`. So the regularizer is shaping the representation very early, before the locality prior and task loss have fully settled.
+
+So if your goal is “let the model first organize around the positional prior, then push it away from duplicates,” I agree with the direction. But I would phrase it like this:
+
+- longer warmup can help optimization
+- longer warmup alone will not create the smooth band geometry you want
+
+That second part matters. Warmup changes timing, not the target. If the loss itself does not encode smooth neighboring structure, a slower ramp may make training gentler, but it won’t by itself make the final cosine matrix baseline-like.
+
+My current best recipe would be:
+
+- `L_smooth`: start from epoch 0, because it agrees with the prior
+- `L_topk`: delay it more, or use a quadratic warmup instead of linear
+- `L_sigreg(features)`: if we add it back, make it weak and later than `L_topk`
+- adaptivity reward: keep weak from epoch 0
+
+If we stayed with the current losses only, I’d still prefer a slower `L_topk` schedule than the current one. Something like:
+- 0 until epoch 4-6
+- then quadratic ramp to full strength by epoch 20-24
+
+That would test your exact hypothesis much better than just “12 epochs but linear.”
+
+One more subtle point: if you say “the loss will go down more at the start,” that will be true partly because we’re charging less auxiliary loss early. The more important question is whether the raw geometry metrics improve:
+- raw `top-k`
+- `smoothness`
+- `offdiag cosine`
+- `effective rank`
