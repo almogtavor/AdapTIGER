@@ -530,6 +530,7 @@ class TIGER(BaseModel):
         use_sfc=False,
         sfc_d_inner=64,
         sfc_n_heads=4,
+        sfc_gated_attention=False,
         sigreg_lambda=0.0,
         sigreg_n_proj=64,
         sigreg_n_quad=32,
@@ -616,6 +617,7 @@ class TIGER(BaseModel):
             self.sfc_encoder = SFCEncoder(
                 self.enc_dim, self.nband, self.feature_dim, self.band_width,
                 d_inner=sfc_d_inner, n_heads=sfc_n_heads,
+                gated_attention=sfc_gated_attention,
                 sigreg_config=sigreg_config,
                 track_adaptivity=True,
                 attn_buffer_size=adaptivity_buffer_size,
@@ -623,7 +625,7 @@ class TIGER(BaseModel):
                 pos_bias_scale_end=pos_bias_scale_end,
                 pos_bias_scale_epochs=pos_bias_scale_epochs,
             )
-            self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
+            self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads, gated_attention=sfc_gated_attention)
         else:
             self.BN = nn.ModuleList([])
             for i in range(self.nband):

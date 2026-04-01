@@ -619,7 +619,8 @@ So raw-feature `SIGReg` is useful as a *measurement* and maybe as a *secondary t
 | v12 | 212396/97/98 | 48 | 2 | ~734K | weak adaptivity reward + raw-feature SIGReg | 0-1 | 0.009-0.018 (`adaptivity_l2`) | **Failed.** Raw-feature SIGReg allowed blockwise prototype collapse. |
 | **v13** | **212461/62/63** | **48** | **2** | **~734K** | **weak adaptivity reward + Gram-row SIGReg** | **14** | **TBD** | **Failed early.** Gram-row `SIGReg` still allowed grouped collapse (`top5 barrier ~5.6-5.7`, `offdiag cos ~0.88-0.91`). |
 | **v14** | **213704/05/06** | **48** | **2** | **~734K** | **weak adaptivity reward + top-5% cosine barrier, fixed `lambda=0.333`** | **8-9** | **0.0071-0.0085 (`adaptivity_l2`)** | **Promising, not done.** Catastrophic duplicate collapse is largely fixed, but the geometry is still not baseline-level and the val gap remains. |
-| **v15** | **214651/44/45** | **48** | **2** | **~734K** | **loss curriculum: L_smooth(ep0) + L_sigreg(0.25→1.0,ep10) + L_topk(ep4→15) + pos_bias 2.0→1.0** | **0 (training)** | **TBD** | **Training.** Three-pronged diversity: smooth structure + SIGReg distribution + delayed topk barrier + amplified positional prior. |
+| **v15** | **214651/44/45** | **48** | **2** | **~734K** | **loss curriculum: L_smooth(ep0) + L_sigreg(0.25→1.0,ep10) + L_topk(ep4→15) + pos_bias 2.0→1.0** | **16-17** | **0.009-0.012** | **Superseded by v16.** Band diversity healthy (offdiag ~0.11, rank 22-24) but 2 dB seed sensitivity + attention sink persists. Delayed topk start was counterproductive. |
+| **v16** | **215039/40/81** | **48** | **2** | **~738K** | **G1 gated attention (Qiu et al.) + L_topk from ep0 + rest same as v15** | **0 (training)** | **TBD** | **Training.** G1 gate eliminates attention sink root cause; topk barrier no longer delayed. |
 
 ## Adaptivity Trend (adapt_top10 over epochs)
 
@@ -902,9 +903,234 @@ Adapt:     |██████████████████████�
 
 Also launched: Baseline TIGER seed 1339 (job 214894, s-002, studentkillable) to complete the 3-seed baseline reference.
 
+### Results (stopped at epoch 16-17, superseded by v16)
+
+**Val loss by epoch (SI-SDRi, more negative = better)**
+
+| Epoch | s1337 (214651) | s1338 (214644) | s1339 (214645) |
+|-------|----------------|----------------|----------------|
+| 0 | -1.86 | -1.32 | -1.11 |
+| 1 | -2.92 | -1.79 | -2.78 |
+| 2 | -3.63 | -3.22 | -3.75 |
+| 3 | -4.11 | -3.70 | -4.45 |
+| 4 | -4.86 | -4.47 | -4.99 |
+| 5 | -5.26 | -5.00 | -5.83 |
+| 6 | -5.74 | -6.03 | -6.59 |
+| 7 | -5.76 | -6.66 | -7.05 |
+| 8 | -6.36 | -7.00 | -7.73 |
+| 9 | -6.76 | -7.87 | -8.58 |
+| 10 | -7.04 | -8.60 | -9.15 |
+| 11 | -7.49 | -9.06 | -9.79 |
+| 12 | -7.61 | -9.54 | -9.80 |
+| 13 | -8.03 | -9.57 | -10.21 |
+| 14 | -8.24 | -10.10 | -9.44 (blip) |
+| 15 | -8.42 | -10.30 | -10.57 |
+| 16 | **-8.85** | (training) | **-10.89** |
+
+**Key metrics at latest epoch**
+
+| Metric | s1337 (ep16) | s1338 (ep15) | s1339 (ep16) |
+|--------|--------------|--------------|--------------|
+| val_loss | -8.85 | -10.30 | -10.89 |
+| train_loss | -8.47 | -9.55 | -10.07 |
+| band_cosine_offdiag | 0.106 | 0.109 | 0.110 |
+| band_eff_rank | 23.5 | 23.7 | 21.4 |
+| adaptivity | 0.009 | 0.011 | 0.012 |
+| test_loss | -6.55 | -8.04 | -8.60 |
+
+### Analysis
+
+**Band diversity is healthy** — `offdiag_cos ~0.11`, `eff_rank ~22-24`. The three-pronged loss
+(L_smooth + L_sigreg + L_topk) successfully prevented catastrophic collapse in all 3 seeds.
+This is a major improvement over v12-v13 where 2/3 seeds collapsed.
+
+**However, two critical problems remain:**
+
+1. **Massive seed sensitivity in val loss.** s1337 is 2 dB behind s1339 despite identical band
+   diversity metrics. The features are diverse but s1337's separation quality is much worse.
+   This ~2 dB seed gap is unacceptable — robust methods should have <0.5 dB spread.
+
+2. **Attention sink persists.** Visualization at epoch 15 shows:
+   - High-frequency bands (50-67) concentrate attention on low-frequency bins (the bright
+     column in the upper-left of the attention heatmap)
+   - Cross-input attention std is near-zero for these bands (they don't adapt to input)
+   - The learned position bias for high-freq bands is strongly negative everywhere except
+     low-freq, confirming the model learned to steer away from the correct frequency range
+   - The attention spectrogram (Chart 5) shows horizontal banding but NOT input-tracking
+     harmonics in the high-frequency region
+
+3. **Delayed top-k start was counterproductive.** The barrier was designed to let the model
+   "explore" during epochs 0-4, but analysis shows that the attention sink pattern forms
+   very early. By epoch 4 when the barrier activates, the sink is already entrenched in the
+   positional bias. The diversity losses then force diverse *features* despite degenerate
+   *attention* — the FFN compensates, but this wastes capacity.
+
+### Root cause: softmax attention sink
+
+The fundamental issue is that **softmax forces sum-to-1 normalization**. High-frequency bands
+with narrow STFT regions (1-2 bins) and low energy have no meaningful key to attend to, so
+softmax dumps excess probability mass onto the loudest bins (low-frequency) — the classic
+attention sink phenomenon observed in LLMs (Xiao et al., 2023).
+
+The diversity losses treat the symptom (collapsed features) not the cause (degenerate attention).
+Even when features are forced to be diverse, the attention is still wasting capacity on garbage
+patterns. This explains the seed sensitivity: the model's effective capacity is reduced because
+~17 bands' attention is non-functional.
+
+### Decision: superseded by v16
+
+v15 is superseded by v16 which adds **G1 gated attention** (Qiu et al., COLM 2024) to fix the
+root cause. G1 gating applies a sigmoid gate after the SDPA output, allowing bands to produce
+near-zero output when no useful key exists. This eliminates the attention sink by removing the
+need to dump probability mass on irrelevant keys. See v16 section for details.
+
+---
+
+## v16: G1 Gated Attention + Topk From Epoch 0
+
+### Motivation
+
+v15 showed that the three-pronged diversity loss (smooth + SIGReg + topk barrier) can prevent
+band collapse in terms of feature metrics, but it cannot fix the **attention sink** — the root
+cause of reduced model capacity and seed sensitivity. The sink occurs because softmax forces
+sum-to-1 over keys, so bands with no useful key (high-frequency narrow bands) dump probability
+onto low-frequency bins. This wastes attention capacity and makes ~17 bands non-functional.
+
+### What changed from v15
+
+**1. G1 gated attention (new, architectural)**
+
+Added a per-head sigmoid gate after the SDPA output, before `out_proj`, in both encoder and
+decoder cross-attention. Based on "Gated Attention for Large Language Models" (Qiu et al.,
+COLM 2024).
+
+```python
+# Standard:  out = softmax(QK^T/sqrt(d)) @ V
+# G1 gated:  out = softmax(QK^T/sqrt(d)) @ V * sigmoid(W_gate @ x_q)
+```
+
+The gate is query-dependent (computed from x_q, which is input-dependent in the encoder
+because queries are combined with projected input features via QK attention). This allows
+each band to suppress its attention output when no useful key exists, eliminating the need
+for attention sinks.
+
+Key properties from the paper:
+- Eliminates attention sinks (46.7% → 4.8% first-token attention in LLMs)
+- Breaks the W_V·W_O low-rank bottleneck by adding non-linearity between them
+- Adds only 2,304 params per attention layer (48×48 linear, no bias)
+- Total model: ~738K params (+4,608 from v15's ~734K, +0.6%)
+- Gate scores concentrate near 0 (mean ~0.12 in paper), providing natural sparsity
+
+**2. Top-k barrier from epoch 0 (config change)**
+
+`band_collapse_start_epoch: 0` (was 4 in v15). The delayed start was counterproductive —
+the sink forms in the first few epochs, so the barrier must be active from the beginning.
+The ramp to full strength still runs over 15 epochs.
+
+**3. Everything else unchanged from v15**
+
+- L_smooth (λ=1.0, from epoch 0)
+- L_sigreg (λ=1.0, 0.25→1.0 by epoch 10)
+- L_topk barrier (λ=0.333, now from epoch 0, full by epoch 15)
+- Positional bias scale (2.0→1.0 over 15 epochs)
+- Adaptivity reward (ratio=0.02, no warmup)
+
+### Loss schedule visualization
+
+```
+Epoch:  0---------10--------15--------->
+L_smooth:  |████████████████████████████████|  (λ=1.0, full from epoch 0)
+L_sigreg:  |▃▄▅▆▇████████████████████████████|  (λ=1.0, 0.25→1.0 by ep10)
+L_topk:    |▁▂▃▄▅▆▇█████████████████████████|  (λ=0.333, ramp from ep0, full by ep15)
+Pos bias:  |████▇▆▅▄▃▂▁████████████████████|  (2.0→1.0 over 15 epochs)
+G1 gate:   |████████████████████████████████|  (always on, learned via backprop)
+Adapt:     |████████████████████████████████|  (unchanged, ratio=0.02)
+```
+
+### Implementation details
+
+- `sfc.py:LightCrossAttention` gains `gated=False` parameter
+- When `gated=True`, adds `self.gate_proj = nn.Linear(d_model, d_model, bias=False)`
+- Gate is applied in both `return_weights` and standard SDPA paths
+- Gate input is `x_q` (the query input), reshaped to (B, n_heads, seq_len, d_head)
+- `tiger.py:TIGER` gains `sfc_gated_attention=False` parameter, passed to both SFCEncoder and SFCDecoder
+
+### Jobs
+
+| Job ID | Seed | Node | Partition | Config |
+|--------|------|------|-----------|--------|
+| 215039 | 1337 | TBD | killable | tiger-sfc-v16-3s.yml |
+| 215040 | 1338 | TBD | killable | tiger-sfc-v16-3s-seed1338.yml |
+| 215081 | 1339 | pending | killable | tiger-sfc-v16-3s-seed1339.yml |
+
+Baseline TIGER seed 1339 (job 214894, s-002, studentkillable) continues training.
+
 ### What to watch
 
-- **Epochs 0-4** (no L_topk): Does the amplified pos bias + L_smooth prevent collapse? Check `band_cosine_offdiag` and `band_eff_rank`.
-- **Epochs 4-15** (L_topk ramping): Does the delayed start help or hurt? Compare collapse metrics at epoch 10 vs v14 at epoch 10.
-- **Head specialization**: Do the two heads diverge from the default bias? Re-run per-head bias visualization at epoch 15-20.
-- **L_sigreg magnitude**: At epoch 0, `0.25 * 1.0 * ~9.2 ≈ 2.3` added to ~-3.4 separation loss. Watch for training instability.
+- **Attention heatmap**: Does the bright low-frequency column disappear for high-freq bands? This is the primary success criterion — the sink should be gone.
+- **Gate sparsity**: What are the mean sigmoid gate values? If close to 0 for high-freq bands, the gate is working as expected.
+- **Seed sensitivity**: The 2 dB gap between s1337 and s1339 in v15 should narrow significantly if the sink was the cause.
+- **Band diversity without the sink**: offdiag_cos and eff_rank should stay healthy. If they degrade, the barrier is doing useful work even without the sink.
+- **Val loss trajectory**: With the sink eliminated, more effective capacity should improve separation. Compare to v15 at same epoch.
+- **Adaptivity**: Should increase since the gate allows input-dependent attention suppression — a new form of adaptivity.
+
+### v16 Observations (2026-04-02)
+
+Band cosine similarity analysis shows that the top-5% collapse barrier was insufficient:
+many off-diagonal pairs remained at cosine similarity ~0.8-0.95, appearing as bright red
+patches in the within-sample mean heatmap. The barrier only penalized the worst 5% of
+pairs per step, so the majority of correlated pairs never received gradient pressure.
+The `.pow(2)` in the penalty further weakened it — cos=0.7 → penalty of only 0.67.
+
+This motivated v17's switch to an all-pairs barrier.
+
+---
+
+## v17: All-Pairs Collapse Barrier (2026-04-02)
+
+### Motivation
+
+v16's cosine similarity heatmaps still showed widespread band collapse (many off-diagonal
+pairs at cos ~0.8-0.95). The top-5% barrier only penalized a handful of the worst pairs
+each step; the remaining collapsed pairs received no gradient pressure. The penalty's
+`.pow(2)` further weakened it for moderate similarities. Result: the barrier acted as a
+soft ceiling near 1.0 rather than a decorrelation force.
+
+### What changed from v16
+
+**1. All-pairs collapse barrier (code change in `sfc.py`)**
+
+Removed the top-k selection from `_band_collapse_barrier`. The penalty
+`-log(1 - cos²)` is now computed and averaged over ALL off-diagonal pairs, not just
+the top 5%. This provides continuous decorrelation pressure:
+
+- cos ~0.0: penalty ~0.000 (nearly zero gradient — doesn't push already-decorrelated pairs)
+- cos ~0.5: penalty ~0.288 (moderate push)
+- cos ~0.7: penalty ~0.673 (meaningful pressure)
+- cos ~0.9: penalty ~1.661 (strong)
+- cos ~0.99: penalty ~3.912 (hard wall)
+
+**2. Everything else unchanged from v16**
+
+- G1 gated attention (encoder + decoder)
+- L_smooth (λ=1.0, from epoch 0)
+- L_sigreg (λ=1.0, 0.25→1.0 by epoch 10)
+- L_collapse barrier (λ=0.333, from epoch 0, full by epoch 15) — same lambda, broader coverage
+- Positional bias scale (2.0→1.0 over 15 epochs)
+- Adaptivity reward (ratio=0.02, no warmup)
+
+### Jobs
+
+| Job ID | Seed | Node | Partition | Config |
+|--------|------|------|-----------|--------|
+| 217189 | 1337 | TBD | killable | tiger-sfc-v17-3s.yml |
+| 217190 | 1338 | TBD | killable | tiger-sfc-v17-3s-seed1338.yml |
+| 217191 | 1339 | TBD | killable | tiger-sfc-v17-3s-seed1339.yml |
+
+### What to watch
+
+- **Band cosine heatmap**: The red off-diagonal patches should diminish significantly. Target: most off-diagonal cos < 0.5.
+- **Val loss**: With λ=0.333 unchanged, the stronger barrier may initially slow convergence. Watch whether the model recovers and ultimately benefits from better band diversity.
+- **Eff rank**: Should increase substantially as more pairs get decorrelated.
+- **Smoothness**: Should stay healthy — the smooth loss is orthogonal to the barrier change.
+- **Seed sensitivity**: Broader decorrelation pressure should reduce variance across seeds.

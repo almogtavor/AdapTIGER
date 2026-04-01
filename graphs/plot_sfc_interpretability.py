@@ -45,11 +45,18 @@ V14_SEEDS = [
     {"label": "v14-s1339", "ckpt_dir": "TIGER-SFC-v14-3s-213706", "config": "tiger-sfc-v14-3s-seed1339.yml"},
 ]
 
-# v15 seeds (current primary – loss curriculum: smooth + sigreg ramp + delayed topk + pos bias decay)
+# v16 seeds (G1 gated attention + topk from epoch 0)
+V16_SEEDS = [
+    {"label": "v16-s1337", "ckpt_dir": "TIGER-SFC-v16-3s-215039", "config": "tiger-sfc-v16-3s.yml"},
+    {"label": "v16-s1338", "ckpt_dir": "TIGER-SFC-v16-3s-215040", "config": "tiger-sfc-v16-3s-seed1338.yml"},
+    {"label": "v16-s1339", "ckpt_dir": "TIGER-SFC-v16-3s-215081", "config": "tiger-sfc-v16-3s-seed1339.yml"},
+]
+
+# v17 seeds (current primary – all-pairs collapse barrier)
 SFC_SEEDS = [
-    {"label": "v15-s1337", "ckpt_dir": "TIGER-SFC-v15-3s-214651", "config": "tiger-sfc-v15-3s.yml"},
-    {"label": "v15-s1338", "ckpt_dir": "TIGER-SFC-v15-3s-214644", "config": "tiger-sfc-v15-3s-seed1338.yml"},
-    {"label": "v15-s1339", "ckpt_dir": "TIGER-SFC-v15-3s-214645", "config": "tiger-sfc-v15-3s-seed1339.yml"},
+    {"label": "v17-s1337", "ckpt_dir": "TIGER-SFC-v17-3s-217189", "config": "tiger-sfc-v17-3s.yml"},
+    {"label": "v17-s1338", "ckpt_dir": "TIGER-SFC-v17-3s-217190", "config": "tiger-sfc-v17-3s-seed1338.yml"},
+    {"label": "v17-s1339", "ckpt_dir": "TIGER-SFC-v17-3s-217191", "config": "tiger-sfc-v17-3s-seed1339.yml"},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
@@ -675,12 +682,21 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
         s_n = s / (s.sum() + 1e-10)
         return float(np.exp(-np.sum(s_n * np.log(s_n + 1e-10))))
 
+    def monotonic_violation(feat):
+        """Smoothness metric from _band_smoothness_loss: monotonic violation of
+        the cosine-similarity decay profile across band offsets."""
+        z = feat / (np.linalg.norm(feat, axis=1, keepdims=True) + 1e-8)
+        gram = z @ z.T
+        K = feat.shape[0]
+        profile = np.array([np.diagonal(gram, offset=d).mean() for d in range(1, K)])
+        return float(np.maximum(profile[1:] - profile[:-1], 0).mean())
+
     datasets = [("Baseline", baseline_feats)]
     for seed_info, feats in zip(SFC_SEEDS, sfc_seed_feats):
         datasets.append((seed_info["label"], feats))
 
     n_panels = len(datasets)
-    fig, axes = plt.subplots(2, n_panels, figsize=(6.5 * n_panels, 11))
+    fig, axes = plt.subplots(2, n_panels, figsize=(6.5 * n_panels, 11.8))
     if n_panels == 1:
         axes = np.array([[axes[0]], [axes[1]]])
 
@@ -696,12 +712,14 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
             [mat[i, j] for mat in sample_cos for i, j in combinations(range(K), 2)]
         )
         within_eff = np.mean([eff_rank(feat) for feat in feats])
+        within_smooth = np.mean([monotonic_violation(feat) for feat in feats])
 
         proto_feat = feats.mean(axis=0)
         proto_cos = cosine_matrix(proto_feat)
         proto_adj = np.mean([proto_cos[k, k + 1] for k in range(K - 1)])
         proto_all = np.mean([proto_cos[i, j] for i, j in combinations(range(K), 2)])
         proto_eff = eff_rank(proto_feat)
+        proto_smooth = monotonic_violation(proto_feat)
 
         ax = axes[0, col_idx]
         top_im = ax.imshow(
@@ -717,7 +735,7 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
         if col_idx == 0:
             ax.set_ylabel("Band index\nwithin-sample mean", fontsize=11)
         ax.set_title(
-            f"{title}\nadj_cos={within_adj:.3f}  all_cos={within_all:.3f}  eff_rank={within_eff:.1f}/{K}",
+            f"{title}\nadj_cos={within_adj:.3f}  all_cos={within_all:.3f}  eff_rank={within_eff:.1f}/{K}  smooth={within_smooth:.4f}",
             fontsize=10.5,
             fontweight="bold",
         )
@@ -736,7 +754,7 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
         if col_idx == 0:
             ax.set_ylabel("Band index\nprototype mean", fontsize=11)
         ax.set_title(
-            f"{title}\nadj_cos={proto_adj:.3f}  all_cos={proto_all:.3f}  eff_rank={proto_eff:.1f}/{K}",
+            f"{title}\nadj_cos={proto_adj:.3f}  all_cos={proto_all:.3f}  eff_rank={proto_eff:.1f}/{K}  smooth={proto_smooth:.4f}",
             fontsize=10.5,
             fontweight="bold",
         )
@@ -745,12 +763,14 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
     fig.colorbar(bottom_im, ax=axes[1, :].ravel().tolist(), shrink=0.82, label="Cosine similarity")
     fig.suptitle(
         "Band Feature Diversity: Within-Sample vs Dataset-Average Similarity\n"
-        "Top row matches the training-time collapse objective; bottom row shows harsher prototype similarity after averaging across samples.",
+        "Top row matches the training-time collapse objective; bottom row shows harsher prototype similarity after averaging across samples.\n"
+        "smooth = monotonic violation of cosine-similarity decay profile (lower = smoother).",
         fontsize=14,
         fontweight="bold",
         y=1.01,
     )
     plt.tight_layout()
+    fig.subplots_adjust(hspace=0.45)
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
     plt.savefig(pdf_path, bbox_inches="tight")

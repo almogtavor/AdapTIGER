@@ -42,9 +42,15 @@ class RMSNorm(nn.Module):
 
 
 class LightCrossAttention(nn.Module):
-    """Minimal cross-attention with positional bias. No FFN."""
+    """Minimal cross-attention with positional bias and optional G1 gating.
 
-    def __init__(self, d_model, n_heads=1):
+    G1 gating (Qiu et al., COLM 2024): a per-head sigmoid gate applied after
+    the SDPA output and before out_proj. This breaks the W_V·W_O low-rank
+    bottleneck and eliminates attention sinks by letting queries produce
+    near-zero output when no useful key exists.
+    """
+
+    def __init__(self, d_model, n_heads=1, gated=False):
         super().__init__()
         assert d_model % n_heads == 0
         self.d_model = d_model
@@ -55,6 +61,12 @@ class LightCrossAttention(nn.Module):
         self.k_proj = nn.Linear(d_model, d_model, bias=False)
         self.v_proj = nn.Linear(d_model, d_model, bias=False)
         self.out_proj = nn.Linear(d_model, d_model, bias=False)
+
+        # G1 gate: per-head elementwise sigmoid gate on SDPA output.
+        # Input: x_kv features (input-dependent). Output: (B, n_heads, 1, d_head).
+        self.gated = gated
+        if gated:
+            self.gate_proj = nn.Linear(d_model, d_model, bias=False)
 
     def forward(self, x_kv, x_q, pos_bias=None, return_weights=False):
         """
@@ -79,10 +91,20 @@ class LightCrossAttention(nn.Module):
                 scores = scores + pos_bias
             weights = torch.softmax(scores, dim=-1)
             out = torch.matmul(weights, v)
+            if self.gated:
+                gate = torch.sigmoid(
+                    self.gate_proj(x_q).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
+                )
+                out = out * gate
             out = out.transpose(1, 2).contiguous().view(B, -1, self.d_model)
             return self.out_proj(out), weights
         else:
             out = F.scaled_dot_product_attention(q, k, v, attn_mask=pos_bias)
+            if self.gated:
+                gate = torch.sigmoid(
+                    self.gate_proj(x_q).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
+                )
+                out = out * gate
             out = out.transpose(1, 2).contiguous().view(B, -1, self.d_model)
             return self.out_proj(out)
 
@@ -146,7 +168,8 @@ class SFCEncoder(nn.Module):
     """
 
     def __init__(self, n_freq, n_bands, d_model, band_widths,
-                 d_inner=16, n_heads=1, sigreg_config=None,
+                 d_inner=16, n_heads=1, gated_attention=False,
+                 sigreg_config=None,
                  track_adaptivity=True, attn_buffer_size=12,
                  pos_bias_scale_start=1.0, pos_bias_scale_end=1.0,
                  pos_bias_scale_epochs=0):
@@ -169,7 +192,7 @@ class SFCEncoder(nn.Module):
             RMSNorm1d(d_inner),
         )
         # Cross-attention: 67 queries attend to 321 frequency keys/values
-        self.attn = LightCrossAttention(d_inner, n_heads)
+        self.attn = LightCrossAttention(d_inner, n_heads, gated=gated_attention)
         # SwiGLU FFN with residual (SFC paper Eq. 91)
         self.ffn = SwiGLUFFN(d_inner)
         # Learnable band queries
@@ -253,14 +276,13 @@ class SFCEncoder(nn.Module):
         return self.pos_bias_scale_start + (self.pos_bias_scale_end - self.pos_bias_scale_start) * progress
 
     def _band_collapse_barrier(self, sample_feats):
-        """Barrier on the worst 5% of pairwise cosine collapses."""
+        """Log-barrier on all pairwise cosine similarities (pushes toward 0)."""
         z = F.normalize(sample_feats, dim=-1, eps=1e-8)
         gram = z @ z.transpose(0, 1)
         eye = torch.eye(self.n_bands, device=gram.device, dtype=torch.bool)
         offdiag_sq = gram.masked_select(~eye).pow(2)
         penalties = -torch.log((1.0 - offdiag_sq).clamp(min=1e-4))
-        topk = max(1, int(torch.ceil(torch.tensor(0.05 * penalties.numel(), device=penalties.device)).item()))
-        return penalties.topk(topk).values.mean()
+        return penalties.mean()
 
     def _band_smoothness_loss(self, sample_feats):
         """Match the band-to-band similarity decay implied by the positional prior."""
@@ -347,7 +369,7 @@ class SFCDecoder(nn.Module):
     """
 
     def __init__(self, n_freq, n_bands, d_model, num_sources, band_widths,
-                 d_inner=16, n_heads=1):
+                 d_inner=16, n_heads=1, gated_attention=False):
         super().__init__()
         self.n_freq = n_freq
         self.n_bands = n_bands
@@ -360,7 +382,7 @@ class SFCDecoder(nn.Module):
             nn.RMSNorm(d_inner) if hasattr(nn, "RMSNorm") else RMSNorm(d_inner),
         )
         # Cross-attention: 321 freq queries attend to 67 band keys/values
-        self.attn = LightCrossAttention(d_inner, n_heads)
+        self.attn = LightCrossAttention(d_inner, n_heads, gated=gated_attention)
         # SwiGLU FFN with residual (SFC paper Eq. 91)
         self.ffn = SwiGLUFFN(d_inner)
         # Learnable frequency queries
