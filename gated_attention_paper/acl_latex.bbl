@@ -1,0 +1,308 @@
+\begin{thebibliography}{60}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Ainslie et~al.(2023)Ainslie, Lee-Thorp, De~Jong, Zemlyanskiy, Lebr{\'o}n, and Sanghai]{ainslie2023gqa}
+Joshua Ainslie, James Lee-Thorp, Michiel De~Jong, Yury Zemlyanskiy, Federico Lebr{\'o}n, and Sumit Sanghai.
+\newblock Gqa: Training generalized multi-query transformer models from multi-head checkpoints.
+\newblock \emph{arXiv preprint arXiv:2305.13245}, 2023.
+
+\bibitem[Bondarenko et~al.(2023)Bondarenko, Nagel, and Blankevoort]{bondarenko2023quantizable}
+Yelysei Bondarenko, Markus Nagel, and Tijmen Blankevoort.
+\newblock Quantizable transformers: Removing outliers by helping attention heads do nothing.
+\newblock \emph{Advances in Neural Information Processing Systems}, 36:\penalty0 75067--75096, 2023.
+
+\bibitem[Budzinskiy et~al.(2025)Budzinskiy, Fang, Zeng, and Petersen]{budzinskiy2025numerical}
+Stanislav Budzinskiy, Wenyi Fang, Longbin Zeng, and Philipp Petersen.
+\newblock Numerical error analysis of large language models.
+\newblock \emph{arXiv preprint arXiv:2503.10251}, 2025.
+
+\bibitem[Chen et~al.(2021)Chen, Tworek, Jun, Yuan, de~Oliveira~Pinto, Kaplan, Edwards, Burda, Joseph, Brockman, Ray, Puri, Krueger, Petrov, Khlaaf, Sastry, Mishkin, Chan, Gray, Ryder, Pavlov, Power, Kaiser, Bavarian, Winter, Tillet, Such, Cummings, Plappert, Chantzis, Barnes, Herbert-Voss, Guss, Nichol, Paino, Tezak, Tang, Babuschkin, Balaji, Jain, Saunders, Hesse, Carr, Leike, Achiam, Misra, Morikawa, Radford, Knight, Brundage, Murati, Mayer, Welinder, McGrew, Amodei, McCandlish, Sutskever, and Zaremba]{chen2021codex}
+Mark Chen, Jerry Tworek, Heewoo Jun, Qiming Yuan, Henrique~Ponde de~Oliveira~Pinto, Jared Kaplan, Harri Edwards, Yuri Burda, Nicholas Joseph, Greg Brockman, Alex Ray, Raul Puri, Gretchen Krueger, Michael Petrov, Heidy Khlaaf, Girish Sastry, Pamela Mishkin, Brooke Chan, Scott Gray, Nick Ryder, Mikhail Pavlov, Alethea Power, Lukasz Kaiser, Mohammad Bavarian, Clemens Winter, Philippe Tillet, Felipe~Petroski Such, Dave Cummings, Matthias Plappert, Fotios Chantzis, Elizabeth Barnes, Ariel Herbert-Voss, William~Hebgen Guss, Alex Nichol, Alex Paino, Nikolas Tezak, Jie Tang, Igor Babuschkin, Suchir Balaji, Shantanu Jain, William Saunders, Christopher Hesse, Andrew~N. Carr, Jan Leike, Josh Achiam, Vedant Misra, Evan Morikawa, Alec Radford, Matthew Knight, Miles Brundage, Mira Murati, Katie Mayer, Peter Welinder, Bob McGrew, Dario Amodei, Sam McCandlish, Ilya Sutskever, and Wojciech Zaremba.
+\newblock Evaluating large language models trained on code, 2021.
+
+\bibitem[Chen et~al.(2023)Chen, Wong, Chen, and Tian]{chen2023extendingcontextwindowlarge}
+Shouyuan Chen, Sherman Wong, Liangjian Chen, and Yuandong Tian.
+\newblock Extending context window of large language models via positional interpolation, 2023.
+\newblock URL \url{https://arxiv.org/abs/2306.15595}.
+
+\bibitem[Chowdhery et~al.(2023)Chowdhery, Narang, Devlin, Bosma, Mishra, Roberts, Barham, Chung, Sutton, Gehrmann, et~al.]{chowdhery2023palm}
+Aakanksha Chowdhery, Sharan Narang, Jacob Devlin, Maarten Bosma, Gaurav Mishra, Adam Roberts, Paul Barham, Hyung~Won Chung, Charles Sutton, Sebastian Gehrmann, et~al.
+\newblock Palm: Scaling language modeling with pathways.
+\newblock \emph{Journal of Machine Learning Research}, 24\penalty0 (240):\penalty0 1--113, 2023.
+
+\bibitem[Cobbe et~al.(2021)Cobbe, Kosaraju, Bavarian, Chen, Jun, Kaiser, Plappert, Tworek, Hilton, Nakano, et~al.]{cobbe2021training}
+Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plappert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano, et~al.
+\newblock Training verifiers to solve math word problems.
+\newblock \emph{arXiv preprint arXiv:2110.14168}, 2021.
+
+\bibitem[Csordas et~al.(2023)Csordas, Irie, and Schmidhuber]{csordas2023approximating}
+Robert Csordas, Kazuki Irie, and Jurgen Schmidhuber.
+\newblock Approximating two-layer feedforward networks for efficient transformers.
+\newblock \emph{arXiv preprint arXiv:2310.10837}, 2023.
+
+\bibitem[Csordas et~al.(2024{\natexlab{a}})Csordas, Irie, Schmidhuber, Potts, and Manning]{csordas2024moeut}
+Robert Csordas, Kazuki Irie, Jurgen Schmidhuber, Christopher Potts, and Christopher~D Manning.
+\newblock Moeut: Mixture-of-experts universal transformers.
+\newblock \emph{arXiv preprint arXiv:2405.16039}, 2024{\natexlab{a}}.
+
+\bibitem[Csordas et~al.(2024{\natexlab{b}})Csordas, Piekos, Irie, and Schmidhuber]{csordas2024switchhead}
+Robert Csordas, Piotr Piekos, Kazuki Irie, and Jurgen Schmidhuber.
+\newblock Switchhead: Accelerating transformers with mixture-of-experts attention.
+\newblock \emph{Advances in Neural Information Processing Systems}, 37:\penalty0 74411--74438, 2024{\natexlab{b}}.
+
+\bibitem[Dai et~al.(2024)Dai, Deng, Zhao, Xu, Gao, Chen, Li, Zeng, Yu, Wu, et~al.]{dai2024deepseekmoe}
+Damai Dai, Chengqi Deng, Chenggang Zhao, RX~Xu, Huazuo Gao, Deli Chen, Jiashi Li, Wangding Zeng, Xingkai Yu, Y~Wu, et~al.
+\newblock Deepseekmoe: Towards ultimate expert specialization in mixture-of-experts language models.
+\newblock \emph{arXiv preprint arXiv:2401.06066}, 2024.
+
+\bibitem[D'Angelo et~al.(2024)D'Angelo, Andriushchenko, Varre, and Flammarion]{d2024we}
+Francesco D'Angelo, Maksym Andriushchenko, Aditya~Vardhan Varre, and Nicolas Flammarion.
+\newblock Why do we need weight decay in modern deep learning?
+\newblock \emph{Advances in Neural Information Processing Systems}, 37:\penalty0 23191--23223, 2024.
+
+\bibitem[Dao \& Gu(2024)Dao and Gu]{mamba2}
+Tri Dao and Albert Gu.
+\newblock Transformers are ssms: Generalized models and efficient algorithms through structured state space duality.
+\newblock In \emph{Forty-first International Conference on Machine Learning, {ICML} 2024, Vienna, Austria, July 21-27, 2024}. OpenReview.net, 2024.
+\newblock URL \url{https://openreview.net/forum?id=ztn8FCR1td}.
+
+\bibitem[Darcet et~al.(2023)Darcet, Oquab, Mairal, and Bojanowski]{darcet2023vision}
+Timoth{\'e}e Darcet, Maxime Oquab, Julien Mairal, and Piotr Bojanowski.
+\newblock Vision transformers need registers.
+\newblock \emph{arXiv preprint arXiv:2309.16588}, 2023.
+
+\bibitem[Dey \& Salem(2017)Dey and Salem]{dey2017gate}
+Rahul Dey and Fathi~M Salem.
+\newblock Gate-variants of gated recurrent unit (gru) neural networks.
+\newblock In \emph{2017 IEEE 60th international midwest symposium on circuits and systems (MWSCAS)}, pp.\  1597--1600. IEEE, 2017.
+
+\bibitem[Ding et~al.(2021)Ding, Yang, Hong, Zheng, Zhou, Yin, Lin, Zou, Shao, Yang, and Tang]{ding2021cogview}
+Ming Ding, Zhuoyi Yang, Wenyi Hong, Wendi Zheng, Chang Zhou, Da~Yin, Junyang Lin, Xu~Zou, Zhou Shao, Hongxia Yang, and Jie Tang.
+\newblock Cogview: Mastering text-to-image generation via transformers, 2021.
+
+\bibitem[Dong et~al.(2025)Dong, Li, Jiang, Xu, Zhao, Wang, and Chen]{Dong2025LongReDMS}
+Zican Dong, Junyi Li, Jinhao Jiang, Mingyu Xu, Wayne~Xin Zhao, Bingning Wang, and Weipeng Chen.
+\newblock Longred: Mitigating short-text degradation of long-context large language models via restoration distillation.
+\newblock \emph{ArXiv}, abs/2502.07365, 2025.
+\newblock URL \url{https://arxiv.org/abs/2502.07365}.
+
+\bibitem[Grattafiori et~al.(2024)Grattafiori, Dubey, Jauhri, Pandey, Kadian, Al-Dahle, Letman, Mathur, Schelten, Vaughan, et~al.]{grattafiori2024llama}
+Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad Al-Dahle, Aiesha Letman, Akhil Mathur, Alan Schelten, Alex Vaughan, et~al.
+\newblock The llama 3 herd of models.
+\newblock \emph{arXiv preprint arXiv:2407.21783}, 2024.
+
+\bibitem[Gu \& Dao(2023)Gu and Dao]{gu2023mamba}
+Albert Gu and Tri Dao.
+\newblock Mamba: Linear-time sequence modeling with selective state spaces.
+\newblock \emph{arXiv preprint arXiv:2312.00752}, 2023.
+
+\bibitem[Gu et~al.(2024)Gu, Pang, Du, Liu, Zhang, Du, Wang, and Lin]{gu2024attention}
+Xiangming Gu, Tianyu Pang, Chao Du, Qian Liu, Fengzhuo Zhang, Cunxiao Du, Ye~Wang, and Min Lin.
+\newblock When attention sink emerges in language models: An empirical view.
+\newblock \emph{arXiv preprint arXiv:2410.10781}, 2024.
+
+\bibitem[Hendrycks et~al.(2020)Hendrycks, Burns, Basart, Zou, Mazeika, Song, and Steinhardt]{hendrycks2020measuring}
+Dan Hendrycks, Collin Burns, Steven Basart, Andy Zou, Mantas Mazeika, Dawn Song, and Jacob Steinhardt.
+\newblock Measuring massive multitask language understanding.
+\newblock \emph{arXiv preprint arXiv:2009.03300}, 2020.
+
+\bibitem[Hochreiter \& Schmidhuber(1997)Hochreiter and Schmidhuber]{hochreiter1997long}
+Sepp Hochreiter and J{\"u}rgen Schmidhuber.
+\newblock Long short-term memory.
+\newblock \emph{Neural computation}, 9\penalty0 (8):\penalty0 1735--1780, 1997.
+
+\bibitem[Hsieh et~al.(2024)Hsieh, Sun, Kriman, Acharya, Rekesh, Jia, Zhang, and Ginsburg]{hsieh2024ruler}
+Cheng-Ping Hsieh, Simeng Sun, Samuel Kriman, Shantanu Acharya, Dima Rekesh, Fei Jia, Yang Zhang, and Boris Ginsburg.
+\newblock Ruler: What's the real context size of your long-context language models?
+\newblock \emph{arXiv preprint arXiv:2404.06654}, 2024.
+
+\bibitem[Hua et~al.(2022)Hua, Dai, Liu, and Le]{hua2022transformer}
+Weizhe Hua, Zihang Dai, Hanxiao Liu, and Quoc~V. Le.
+\newblock Transformer quality in linear time.
+\newblock In \emph{International Conference on Machine Learning, {ICML} 2022, 17-23 July 2022, Baltimore, Maryland, {USA}}, volume 162 of \emph{Proceedings of Machine Learning Research}, pp.\  9099--9117. {PMLR}, 2022.
+\newblock URL \url{https://proceedings.mlr.press/v162/hua22a.html}.
+
+\bibitem[Huang et~al.(2024)Huang, Bai, Zhu, Zhang, Zhang, Su, Liu, Lv, Zhang, Fu, et~al.]{huang2024c}
+Yuzhen Huang, Yuzhuo Bai, Zhihao Zhu, Junlei Zhang, Jinghan Zhang, Tangjun Su, Junteng Liu, Chuancheng Lv, Yikai Zhang, Yao Fu, et~al.
+\newblock C-eval: A multi-level multi-discipline chinese evaluation suite for foundation models.
+\newblock \emph{Advances in Neural Information Processing Systems}, 36, 2024.
+
+\bibitem[Li et~al.(2025)Li, Gong, Yang, Shan, Liu, Zhu, Zhang, Guo, Chen, Li, et~al.]{li2025minimax}
+Aonian Li, Bangwei Gong, Bo~Yang, Boji Shan, Chang Liu, Cheng Zhu, Chunhao Zhang, Congchao Guo, Da~Chen, Dong Li, et~al.
+\newblock Minimax-01: Scaling foundation models with lightning attention.
+\newblock \emph{arXiv preprint arXiv:2501.08313}, 2025.
+
+\bibitem[Li et~al.(2023)Li, Zhang, Koto, Yang, Zhao, Gong, Duan, and Baldwin]{li2023cmmlu}
+Haonan Li, Yixuan Zhang, Fajri Koto, Yifei Yang, Hai Zhao, Yeyun Gong, Nan Duan, and Timothy Baldwin.
+\newblock Cmmlu: Measuring massive multitask language understanding in chinese, 2023.
+
+\bibitem[Lin et~al.(2025)Lin, Nikishin, He, and Courville]{lin2025forgetting}
+Zhixuan Lin, Evgenii Nikishin, Xu~Owen He, and Aaron Courville.
+\newblock Forgetting transformer: Softmax attention with a forget gate.
+\newblock \emph{arXiv preprint arXiv:2503.02130}, 2025.
+
+\bibitem[McCandlish et~al.(2018)McCandlish, Kaplan, Amodei, and Team]{mccandlish2018empirical}
+Sam McCandlish, Jared Kaplan, Dario Amodei, and OpenAI~Dota Team.
+\newblock An empirical model of large-batch training.
+\newblock \emph{arXiv preprint arXiv:1812.06162}, 2018.
+
+\bibitem[Miller(2023)]{miller2023offone}
+Evan Miller.
+\newblock Attention is off by one, 2023.
+\newblock URL \url{https://www.evanmiller.org/attention-is-off-by-one.html}.
+
+\bibitem[Montufar et~al.(2014)Montufar, Pascanu, Cho, and Bengio]{montufar2014numberlinearregionsdeep}
+Guido Montufar, Razvan Pascanu, Kyunghyun Cho, and Yoshua Bengio.
+\newblock On the number of linear regions of deep neural networks, 2014.
+\newblock URL \url{https://arxiv.org/abs/1402.1869}.
+
+\bibitem[Olsson et~al.(2022)Olsson, Elhage, Nanda, Joseph, DasSarma, Henighan, Mann, Askell, Bai, Chen, et~al.]{olsson2022context}
+Catherine Olsson, Nelson Elhage, Neel Nanda, Nicholas Joseph, Nova DasSarma, Tom Henighan, Ben Mann, Amanda Askell, Yuntao Bai, Anna Chen, et~al.
+\newblock In-context learning and induction heads.
+\newblock \emph{arXiv preprint arXiv:2209.11895}, 2022.
+
+\bibitem[Peng et~al.(2023)Peng, Quesnelle, Fan, and Shippole]{peng2023yarn}
+Bowen Peng, Jeffrey Quesnelle, Honglu Fan, and Enrico Shippole.
+\newblock Yarn: Efficient context window extension of large language models.
+\newblock \emph{arXiv preprint arXiv:2309.00071}, 2023.
+
+\bibitem[Piękos et~al.(2025)Piękos, Csordás, and Schmidhuber]{piękos2025mixturesparseattentioncontentbased}
+Piotr Piękos, Róbert Csordás, and Jürgen Schmidhuber.
+\newblock Mixture of sparse attention: Content-based learnable sparse attention via expert-choice routing, 2025.
+\newblock URL \url{https://arxiv.org/abs/2505.00315}.
+
+\bibitem[Qin et~al.(2024{\natexlab{a}})Qin, Sun, Li, Shen, Sun, and Zhong]{qin2024lightning}
+Zhen Qin, Weigao Sun, Dong Li, Xuyang Shen, Weixuan Sun, and Yiran Zhong.
+\newblock Lightning attention-2: A free lunch for handling unlimited sequence lengths in large language models.
+\newblock \emph{arXiv preprint arXiv:2401.04658}, 2024{\natexlab{a}}.
+
+\bibitem[Qin et~al.(2024{\natexlab{b}})Qin, Sun, Li, Shen, Sun, and Zhong]{qin2024various}
+Zhen Qin, Weigao Sun, Dong Li, Xuyang Shen, Weixuan Sun, and Yiran Zhong.
+\newblock Various lengths, constant speed: Efficient language modeling with lightning attention.
+\newblock \emph{arXiv preprint arXiv:2405.17381}, 2024{\natexlab{b}}.
+
+\bibitem[Qiu et~al.(2025)Qiu, Huang, Zheng, Wen, Wang, Men, Titov, Liu, Zhou, and Lin]{global_balance}
+Zihan Qiu, Zeyu Huang, Bo~Zheng, Kaiyue Wen, Zekun Wang, Rui Men, Ivan Titov, Dayiheng Liu, Jingren Zhou, and Junyang Lin.
+\newblock Demons in the detail: On implementing load balancing loss for training specialized mixture-of-expert models, 2025.
+\newblock URL \url{https://arxiv.org/abs/2501.11873}.
+
+\bibitem[Ramapuram et~al.(2024)Ramapuram, Danieli, Dhekane, Weers, Busbridge, Ablin, Likhomanenko, Digani, Gu, Shidani, et~al.]{ramapuram2024theory}
+Jason Ramapuram, Federico Danieli, Eeshan Dhekane, Floris Weers, Dan Busbridge, Pierre Ablin, Tatiana Likhomanenko, Jagrit Digani, Zijin Gu, Amitis Shidani, et~al.
+\newblock Theory, analysis, and best practices for sigmoid self-attention.
+\newblock \emph{arXiv preprint arXiv:2409.04431}, 2024.
+
+\bibitem[Shazeer(2020)]{shazeer2020glu}
+Noam Shazeer.
+\newblock Glu variants improve transformer.
+\newblock \emph{arXiv preprint arXiv:2002.05202}, 2020.
+
+\bibitem[Srivastava et~al.(2015)Srivastava, Greff, and Schmidhuber]{srivastava2015highway}
+Rupesh~Kumar Srivastava, Klaus Greff, and J{\"u}rgen Schmidhuber.
+\newblock Highway networks.
+\newblock \emph{arXiv preprint arXiv:1505.00387}, 2015.
+
+\bibitem[Su et~al.(2024)Su, Ahmed, Lu, Pan, Bo, and Liu]{su2024roformer}
+Jianlin Su, Murtadha Ahmed, Yu~Lu, Shengfeng Pan, Wen Bo, and Yunfeng Liu.
+\newblock Roformer: Enhanced transformer with rotary position embedding.
+\newblock \emph{Neurocomputing}, 568:\penalty0 127063, 2024.
+
+\bibitem[Sun et~al.(2024)Sun, Chen, Kolter, and Liu]{sun2024massive}
+Mingjie Sun, Xinlei Chen, J~Zico Kolter, and Zhuang Liu.
+\newblock Massive activations in large language models.
+\newblock \emph{arXiv preprint arXiv:2402.17762}, 2024.
+
+\bibitem[Sun et~al.(2023)Sun, Dong, Huang, Ma, Xia, Xue, Wang, and Wei]{sun2023retentivenetworksuccessortransformer}
+Yutao Sun, Li~Dong, Shaohan Huang, Shuming Ma, Yuqing Xia, Jilong Xue, Jianyong Wang, and Furu Wei.
+\newblock Retentive network: A successor to transformer for large language models, 2023.
+\newblock URL \url{https://arxiv.org/abs/2307.08621}.
+
+\bibitem[Takase et~al.(2023)Takase, Kiyono, Kobayashi, and Suzuki]{takase2023spike}
+Sho Takase, Shun Kiyono, Sosuke Kobayashi, and Jun Suzuki.
+\newblock Spike no more: Stabilizing the pre-training of large language models.
+\newblock \emph{arXiv preprint arXiv:2312.16903}, 2023.
+
+\bibitem[Vaswani(2017)]{vaswani2017attention}
+A~Vaswani.
+\newblock Attention is all you need.
+\newblock \emph{Advances in Neural Information Processing Systems}, 2017.
+
+\bibitem[Voita et~al.(2019)Voita, Talbot, Moiseev, Sennrich, and Titov]{voita2019analyzing}
+Elena Voita, David Talbot, Fedor Moiseev, Rico Sennrich, and Ivan Titov.
+\newblock Analyzing multi-head self-attention: Specialized heads do the heavy lifting, the rest can be pruned.
+\newblock \emph{arXiv preprint arXiv:1905.09418}, 2019.
+
+\bibitem[Wang et~al.(2021)Wang, Zhang, and Han]{wang2021spatten}
+Hanrui Wang, Zhekai Zhang, and Song Han.
+\newblock Spatten: Efficient sparse attention architecture with cascade token and head pruning.
+\newblock In \emph{2021 IEEE International Symposium on High-Performance Computer Architecture (HPCA)}, pp.\  97--110. IEEE, 2021.
+
+\bibitem[Wang et~al.(2022)Wang, Ma, Dong, Huang, Zhang, and Wei]{wang2022deepnetscalingtransformers1000}
+Hongyu Wang, Shuming Ma, Li~Dong, Shaohan Huang, Dongdong Zhang, and Furu Wei.
+\newblock Deepnet: Scaling transformers to 1,000 layers, 2022.
+\newblock URL \url{https://arxiv.org/abs/2203.00555}.
+
+\bibitem[Wang et~al.(2023)Wang, Chen, Zhou, Zhu, Liang, Shan, Liu, Xu, Yang, and Qin]{wang2023smarttrim}
+Zekun Wang, Jingchang Chen, Wangchunshu Zhou, Haichao Zhu, Jiafeng Liang, Liping Shan, Ming Liu, Dongliang Xu, Qing Yang, and Bing Qin.
+\newblock Smarttrim: Adaptive tokens and attention pruning for efficient vision-language models.
+\newblock \emph{arXiv preprint arXiv:2305.15033}, 2023.
+
+\bibitem[Xiao et~al.(2023)Xiao, Tian, Chen, Han, and Lewis]{xiao2023efficient}
+Guangxuan Xiao, Yuandong Tian, Beidi Chen, Song Han, and Mike Lewis.
+\newblock Efficient streaming language models with attention sinks.
+\newblock \emph{arXiv preprint arXiv:2309.17453}, 2023.
+
+\bibitem[Yang et~al.(2024{\natexlab{a}})Yang, Yang, Zhang, Hui, Zheng, Yu, Li, Liu, Huang, Wei, et~al.]{yang2024qwen2}
+An~Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo~Zheng, Bowen Yu, Chengyuan Li, Dayiheng Liu, Fei Huang, Haoran Wei, et~al.
+\newblock Qwen2. 5 technical report.
+\newblock \emph{arXiv preprint arXiv:2412.15115}, 2024{\natexlab{a}}.
+
+\bibitem[Yang et~al.(2024{\natexlab{b}})Yang, Kautz, and Hatamizadeh]{yang2024gated}
+Songlin Yang, Jan Kautz, and Ali Hatamizadeh.
+\newblock Gated delta networks: Improving mamba2 with delta rule.
+\newblock \emph{arXiv preprint arXiv:2412.06464}, 2024{\natexlab{b}}.
+
+\bibitem[Ye et~al.(2024)Ye, Dong, Xia, Sun, Zhu, Huang, and Wei]{ye2024differential}
+Tianzhu Ye, Li~Dong, Yuqing Xia, Yutao Sun, Yi~Zhu, Gao Huang, and Furu Wei.
+\newblock Differential transformer.
+\newblock \emph{arXiv preprint arXiv:2410.05258}, 2024.
+
+\bibitem[Yona et~al.(2025)Yona, Shumailov, Hayes, Barbero, and Gandelsman]{yona2025interpreting}
+Itay Yona, Ilia Shumailov, Jamie Hayes, Federico Barbero, and Yossi Gandelsman.
+\newblock Interpreting the repeated token phenomenon in large language models.
+\newblock \emph{arXiv preprint arXiv:2503.08908}, 2025.
+
+\bibitem[Yuan et~al.(2025)Yuan, Gao, Dai, Luo, Zhao, Zhang, Xie, Wei, Wang, Xiao, et~al.]{yuan2025native}
+Jingyang Yuan, Huazuo Gao, Damai Dai, Junyu Luo, Liang Zhao, Zhengyan Zhang, Zhenda Xie, YX~Wei, Lean Wang, Zhiping Xiao, et~al.
+\newblock Native sparse attention: Hardware-aligned and natively trainable sparse attention.
+\newblock \emph{arXiv preprint arXiv:2502.11089}, 2025.
+
+\bibitem[Zellers et~al.(2019)Zellers, Holtzman, Bisk, Farhadi, and Choi]{zellers2019hellaswag}
+Rowan Zellers, Ari Holtzman, Yonatan Bisk, Ali Farhadi, and Yejin Choi.
+\newblock Hellaswag: Can a machine really finish your sentence?
+\newblock \emph{arXiv preprint arXiv:1905.07830}, 2019.
+
+\bibitem[Zeng et~al.(2022)Zeng, Liu, Du, Wang, Lai, Ding, Yang, Xu, Zheng, Xia, et~al.]{zeng2022glm}
+Aohan Zeng, Xiao Liu, Zhengxiao Du, Zihan Wang, Hanyu Lai, Ming Ding, Zhuoyi Yang, Yifan Xu, Wendi Zheng, Xiao Xia, et~al.
+\newblock Glm-130b: An open bilingual pre-trained model.
+\newblock \emph{arXiv preprint arXiv:2210.02414}, 2022.
+
+\bibitem[Zhang \& Sennrich(2019)Zhang and Sennrich]{zhang2019root}
+Biao Zhang and Rico Sennrich.
+\newblock Root mean square layer normalization.
+\newblock \emph{Advances in Neural Information Processing Systems}, 32, 2019.
+
+\bibitem[Zoph et~al.(2022)Zoph, Bello, Kumar, Du, Huang, Dean, Shazeer, and Fedus]{zoph2022st}
+Barret Zoph, Irwan Bello, Sameer Kumar, Nan Du, Yanping Huang, Jeff Dean, Noam Shazeer, and William Fedus.
+\newblock St-moe: Designing stable and transferable sparse expert models.
+\newblock \emph{arXiv preprint arXiv:2202.08906}, 2022.
+
+\bibitem[Zuhri et~al.(2025)Zuhri, Fuadi, and Aji]{zuhri2025softpickattentionsinkmassive}
+Zayd M.~K. Zuhri, Erland~Hilman Fuadi, and Alham~Fikri Aji.
+\newblock Softpick: No attention sink, no massive activations with rectified softmax, 2025.
+\newblock URL \url{https://arxiv.org/abs/2504.20966}.
+
+\end{thebibliography}

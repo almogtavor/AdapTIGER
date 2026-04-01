@@ -147,12 +147,18 @@ class SFCEncoder(nn.Module):
 
     def __init__(self, n_freq, n_bands, d_model, band_widths,
                  d_inner=16, n_heads=1, sigreg_config=None,
-                 track_adaptivity=True, attn_buffer_size=12):
+                 track_adaptivity=True, attn_buffer_size=12,
+                 pos_bias_scale_start=1.0, pos_bias_scale_end=1.0,
+                 pos_bias_scale_epochs=0):
         super().__init__()
         self.n_freq = n_freq
         self.n_bands = n_bands
         self.d_inner = d_inner
         self.track_adaptivity = track_adaptivity
+        self.schedule_epoch = 0
+        self.pos_bias_scale_start = float(pos_bias_scale_start)
+        self.pos_bias_scale_end = float(pos_bias_scale_end)
+        self.pos_bias_scale_epochs = int(pos_bias_scale_epochs)
 
         # Conv1d feature extractor: creates input-dependent features per freq bin.
         # Paper uses Conv2D; we use Conv1d along frequency (equivalent per-frame).
@@ -175,11 +181,19 @@ class SFCEncoder(nn.Module):
         # With normalized inputs (RMSNorm), QK scores are bounded → no EMA needed.
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
+        prior_rows = torch.softmax(enc_bias[0, 0], dim=-1)
+        prior_rows = F.normalize(prior_rows, dim=-1, eps=1e-8)
+        prior_sim = prior_rows @ prior_rows.transpose(0, 1)
+        target_profile = [
+            torch.diagonal(prior_sim, offset=dist).mean() for dist in range(1, n_bands)
+        ]
+        self.register_buffer("smooth_target_profile", torch.stack(target_profile))
 
         # Auxiliary losses and metrics.
         self._sigreg_loss = None
         self._band_sigreg_loss = None
         self._band_collapse_loss = None
+        self._band_smooth_loss = None
         self._adaptivity_reward = None
         self._adaptivity = None
         self._band_cosine_offdiag = None
@@ -232,6 +246,12 @@ class SFCEncoder(nn.Module):
         self._band_cosine_offdiag = torch.stack(offdiag_vals).mean()
         self._band_eff_rank = torch.stack(eff_ranks).mean()
 
+    def _pos_bias_scale(self):
+        if self.pos_bias_scale_epochs <= 0:
+            return self.pos_bias_scale_end
+        progress = min(max(float(self.schedule_epoch), 0.0) / float(self.pos_bias_scale_epochs), 1.0)
+        return self.pos_bias_scale_start + (self.pos_bias_scale_end - self.pos_bias_scale_start) * progress
+
     def _band_collapse_barrier(self, sample_feats):
         """Barrier on the worst 5% of pairwise cosine collapses."""
         z = F.normalize(sample_feats, dim=-1, eps=1e-8)
@@ -241,6 +261,17 @@ class SFCEncoder(nn.Module):
         penalties = -torch.log((1.0 - offdiag_sq).clamp(min=1e-4))
         topk = max(1, int(torch.ceil(torch.tensor(0.05 * penalties.numel(), device=penalties.device)).item()))
         return penalties.topk(topk).values.mean()
+
+    def _band_smoothness_loss(self, sample_feats):
+        """Match the band-to-band similarity decay implied by the positional prior."""
+        z = F.normalize(sample_feats, dim=-1, eps=1e-8)
+        gram = z @ z.transpose(0, 1)
+        profile = torch.stack(
+            [torch.diagonal(gram, offset=dist).mean() for dist in range(1, self.n_bands)]
+        )
+        monotonic_violation = F.relu(profile[1:] - profile[:-1]).mean()
+        target = self.smooth_target_profile.to(device=sample_feats.device, dtype=sample_feats.dtype)
+        return F.mse_loss(profile, target) + monotonic_violation
 
     def forward(self, spec_RI):
         """
@@ -259,16 +290,18 @@ class SFCEncoder(nn.Module):
         self._sigreg_loss = None
         self._band_sigreg_loss = None
         self._band_collapse_loss = None
+        self._band_smooth_loss = None
         self._adaptivity_reward = None
         self._adaptivity = None
         self._band_cosine_offdiag = None
         self._band_eff_rank = None
 
+        pos_bias = self.pos_bias * self._pos_bias_scale()
         need_attn_signatures = self.training and self.track_adaptivity
         if need_attn_signatures:
-            out, weights = self.attn(x, self.queries, self.pos_bias, return_weights=True)
+            out, weights = self.attn(x, self.queries, pos_bias, return_weights=True)
         else:
-            out = self.attn(x, self.queries, self.pos_bias)
+            out = self.attn(x, self.queries, pos_bias)
         # SwiGLU FFN with residual (paper Eq. 91: Z = FFN(Z) + Z)
         out = self.ffn(out) + out
         band_feats = out.view(B, T, self.n_bands, self.d_inner).mean(dim=1)  # (B, K, d_inner)
@@ -278,8 +311,14 @@ class SFCEncoder(nn.Module):
             self._band_collapse_loss = torch.stack(
                 [self._band_collapse_barrier(sample_feats) for sample_feats in band_feats]
             ).mean()
-            self._band_sigreg_loss = self._band_collapse_loss
-            self._sigreg_loss = self._band_collapse_loss
+            self._band_smooth_loss = torch.stack(
+                [self._band_smoothness_loss(sample_feats) for sample_feats in band_feats]
+            ).mean()
+            if self.sigreg is not None:
+                self._band_sigreg_loss = torch.stack(
+                    [self.sigreg(sample_feats) for sample_feats in band_feats]
+                ).mean()
+                self._sigreg_loss = self._band_sigreg_loss
 
             if need_attn_signatures:
                 per_sample = weights.view(B, T, *weights.shape[1:]).mean(dim=1)  # (B, H, K, F)

@@ -38,11 +38,18 @@ V9_SEEDS = [
     {"label": "v9-s1339", "ckpt_dir": "TIGER-SFC-v9-3s-205696", "config": "tiger-sfc-v9-3s-seed1339.yml"},
 ]
 
-# v14 seeds (current primary – top-5% cosine-collapse barrier + weak adaptivity regularizer)
-SFC_SEEDS = [
+# v14 seeds (top-5% cosine-collapse barrier + weak adaptivity regularizer)
+V14_SEEDS = [
     {"label": "v14-s1337", "ckpt_dir": "TIGER-SFC-v14-3s-213705", "config": "tiger-sfc-v14-3s.yml"},
     {"label": "v14-s1338", "ckpt_dir": "TIGER-SFC-v14-3s-213704", "config": "tiger-sfc-v14-3s-seed1338.yml"},
     {"label": "v14-s1339", "ckpt_dir": "TIGER-SFC-v14-3s-213706", "config": "tiger-sfc-v14-3s-seed1339.yml"},
+]
+
+# v15 seeds (current primary – loss curriculum: smooth + sigreg ramp + delayed topk + pos bias decay)
+SFC_SEEDS = [
+    {"label": "v15-s1337", "ckpt_dir": "TIGER-SFC-v15-3s-214651", "config": "tiger-sfc-v15-3s.yml"},
+    {"label": "v15-s1338", "ckpt_dir": "TIGER-SFC-v15-3s-214644", "config": "tiger-sfc-v15-3s-seed1338.yml"},
+    {"label": "v15-s1339", "ckpt_dir": "TIGER-SFC-v15-3s-214645", "config": "tiger-sfc-v15-3s-seed1339.yml"},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
@@ -656,48 +663,93 @@ def compute_baseline_band_features(test_dir, n_samples=20):
 # ---------------------------------------------------------------------------
 
 def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
-    """Chart 3: KxK band cosine similarity heatmaps side-by-side."""
+    """Chart 3: within-sample diversity vs dataset-average prototype similarity."""
     from itertools import combinations
+
+    def cosine_matrix(feat):
+        z = feat / (np.linalg.norm(feat, axis=1, keepdims=True) + 1e-8)
+        return z @ z.T
+
+    def eff_rank(feat):
+        _, s, _ = np.linalg.svd(feat, full_matrices=False)
+        s_n = s / (s.sum() + 1e-10)
+        return float(np.exp(-np.sum(s_n * np.log(s_n + 1e-10))))
 
     datasets = [("Baseline", baseline_feats)]
     for seed_info, feats in zip(SFC_SEEDS, sfc_seed_feats):
         datasets.append((seed_info["label"], feats))
 
     n_panels = len(datasets)
-    fig, axes = plt.subplots(1, n_panels, figsize=(7 * n_panels, 7))
+    fig, axes = plt.subplots(2, n_panels, figsize=(6.5 * n_panels, 11))
     if n_panels == 1:
-        axes = [axes]
+        axes = np.array([[axes[0]], [axes[1]]])
 
-    for ax, (title, feats) in zip(axes, datasets):
-        avg = feats.mean(axis=0)  # (K, d)
-        K = avg.shape[0]
-        cos_mat = np.zeros((K, K))
-        for i in range(K):
-            for j in range(K):
-                ni, nj = np.linalg.norm(avg[i]), np.linalg.norm(avg[j])
-                cos_mat[i, j] = np.dot(avg[i], avg[j]) / (ni * nj + 1e-8)
+    top_im = None
+    bottom_im = None
+    for col_idx, (title, feats) in enumerate(datasets):
+        K = feats.shape[1]
 
-        # Compute summary stats
-        adj_sims = [cos_mat[k, k + 1] for k in range(K - 1)]
-        all_sims = [cos_mat[i, j] for i, j in combinations(range(K), 2)]
-        U, S, _ = np.linalg.svd(avg, full_matrices=False)
-        S_n = S / S.sum()
-        eff_rank = np.exp(-np.sum(S_n * np.log(S_n + 1e-10)))
+        sample_cos = np.stack([cosine_matrix(feat) for feat in feats], axis=0)
+        within_cos = sample_cos.mean(axis=0)
+        within_adj = np.mean([mat[k, k + 1] for mat in sample_cos for k in range(K - 1)])
+        within_all = np.mean(
+            [mat[i, j] for mat in sample_cos for i, j in combinations(range(K), 2)]
+        )
+        within_eff = np.mean([eff_rank(feat) for feat in feats])
 
-        im = ax.imshow(cos_mat, aspect="equal", cmap="RdBu_r",
-                       vmin=-0.2, vmax=1.0, origin="lower",
-                       interpolation="nearest")
+        proto_feat = feats.mean(axis=0)
+        proto_cos = cosine_matrix(proto_feat)
+        proto_adj = np.mean([proto_cos[k, k + 1] for k in range(K - 1)])
+        proto_all = np.mean([proto_cos[i, j] for i, j in combinations(range(K), 2)])
+        proto_eff = eff_rank(proto_feat)
+
+        ax = axes[0, col_idx]
+        top_im = ax.imshow(
+            within_cos,
+            aspect="equal",
+            cmap="RdBu_r",
+            vmin=-0.2,
+            vmax=1.0,
+            origin="lower",
+            interpolation="nearest",
+        )
         ax.set_xlabel("Band index", fontsize=11)
-        ax.set_ylabel("Band index", fontsize=11)
-        ax.set_title(f"{title}\nadj_cos={np.mean(adj_sims):.3f}  "
-                     f"all_cos={np.mean(all_sims):.3f}  "
-                     f"eff_rank={eff_rank:.1f}/{K}",
-                     fontsize=11, fontweight="bold")
-        plt.colorbar(im, ax=ax, shrink=0.8, label="Cosine similarity")
+        if col_idx == 0:
+            ax.set_ylabel("Band index\nwithin-sample mean", fontsize=11)
+        ax.set_title(
+            f"{title}\nadj_cos={within_adj:.3f}  all_cos={within_all:.3f}  eff_rank={within_eff:.1f}/{K}",
+            fontsize=10.5,
+            fontweight="bold",
+        )
 
-    fig.suptitle("Band Feature Diversity: Pairwise Cosine Similarity\n"
-                 "(blue = diverse, red = collapsed - lower is better)",
-                 fontsize=14, fontweight="bold", y=1.02)
+        ax = axes[1, col_idx]
+        bottom_im = ax.imshow(
+            proto_cos,
+            aspect="equal",
+            cmap="RdBu_r",
+            vmin=-0.2,
+            vmax=1.0,
+            origin="lower",
+            interpolation="nearest",
+        )
+        ax.set_xlabel("Band index", fontsize=11)
+        if col_idx == 0:
+            ax.set_ylabel("Band index\nprototype mean", fontsize=11)
+        ax.set_title(
+            f"{title}\nadj_cos={proto_adj:.3f}  all_cos={proto_all:.3f}  eff_rank={proto_eff:.1f}/{K}",
+            fontsize=10.5,
+            fontweight="bold",
+        )
+
+    fig.colorbar(top_im, ax=axes[0, :].ravel().tolist(), shrink=0.82, label="Cosine similarity")
+    fig.colorbar(bottom_im, ax=axes[1, :].ravel().tolist(), shrink=0.82, label="Cosine similarity")
+    fig.suptitle(
+        "Band Feature Diversity: Within-Sample vs Dataset-Average Similarity\n"
+        "Top row matches the training-time collapse objective; bottom row shows harsher prototype similarity after averaging across samples.",
+        fontsize=14,
+        fontweight="bold",
+        y=1.01,
+    )
     plt.tight_layout()
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
@@ -844,6 +896,289 @@ def plot_chart4_val_loss_trajectory(output_path):
     print(f"Saved Chart 4: {output_path}")
 
 
+# ---------------------------------------------------------------------------
+# Chart 5 – Attention-weight spectrogram (SFC Paper Fig.5 style)
+# ---------------------------------------------------------------------------
+
+def compute_per_frame_attention(model, audio):
+    """Compute per-frame attention-weight spectrogram and log-magnitude spectrogram.
+
+    Returns:
+        attn_spec: (T, F) attention weights averaged over heads and bands
+        log_mag: (F, T) log-magnitude spectrogram of input
+        per_head: (T, H, K, F) full per-frame attention weights
+    """
+    enc = model.sfc_encoder
+    with torch.no_grad():
+        spec_RI = audio_to_spec_RI(model, audio)
+        B, _, Fr, T = spec_RI.shape
+
+        # Log-magnitude spectrogram
+        magnitude = torch.sqrt(spec_RI[:, 0] ** 2 + spec_RI[:, 1] ** 2)
+        log_mag = torch.log10(magnitude.squeeze(0) + 1e-8)  # (F, T)
+
+        # Attention weights per frame
+        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
+        x = enc.input_proj(x)
+        x = x.transpose(1, 2)  # (B*T, F, d_inner)
+
+        attn = enc.attn
+        queries = enc.queries.unsqueeze(0).expand(B * T, -1, -1)
+        q = attn.q_proj(queries).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
+        k = attn.k_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
+
+        scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
+        qk_std = scores.std()
+        bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
+        scores = scores + enc.pos_bias * bias_scale
+        weights = torch.softmax(scores, dim=-1)  # (B*T, H, K, F)
+
+        # Reshape to (T, H, K, F) since B=1
+        weights = weights.view(T, attn.n_heads, -1, Fr)
+
+        # Attention spectrogram: average over heads and bands -> (T, F)
+        attn_spec = weights.mean(dim=(1, 2))
+
+    return attn_spec.numpy(), log_mag.numpy(), weights.numpy()
+
+
+def plot_chart5_attention_spectrogram(models, test_dir, epochs, output_path):
+    """Chart 5: log-magnitude spectrogram vs attention-weight spectrogram.
+
+    Replicates SFC Paper Fig.5.  If the model is truly input-adaptive, the
+    attention spectrogram should mirror the input's harmonic/spectral structure.
+    """
+    sample_indices = [0, 5, 15]
+    n_samples = len(sample_indices)
+
+    fig, axes = plt.subplots(2, n_samples, figsize=(7 * n_samples, 10))
+
+    for col, sample_idx in enumerate(sample_indices):
+        wav, sr = get_test_audio(test_dir, idx=sample_idx)
+
+        # Compute for all seeds and average
+        all_attn_spec = []
+        log_mag = None
+        for model in models:
+            attn_spec_i, log_mag_i, _ = compute_per_frame_attention(model, wav)
+            all_attn_spec.append(attn_spec_i)
+            if log_mag is None:
+                log_mag = log_mag_i
+
+        mean_attn_spec = np.mean(all_attn_spec, axis=0)  # (T, F)
+
+        # Top: Log-magnitude spectrogram
+        ax = axes[0, col]
+        ax.imshow(log_mag, aspect="auto", origin="lower", cmap="viridis",
+                  interpolation="nearest")
+        ax.set_title(f"Sample {sample_idx}: Log-Magnitude Spectrogram\n"
+                     "(input ground truth)", fontsize=11, fontweight="bold")
+        if col == 0:
+            ax.set_ylabel("Frequency bin", fontsize=11)
+        ax.set_xlabel("")
+
+        # Bottom: Log-attention-weight spectrogram (T,F) -> transpose to (F,T)
+        ax = axes[1, col]
+        log_attn = np.log10(mean_attn_spec.T + 1e-8)
+        ax.imshow(log_attn, aspect="auto", origin="lower", cmap="viridis",
+                  interpolation="nearest")
+        ax.set_title(f"Sample {sample_idx}: Log-Attention-Weight Spectrogram\n"
+                     "(good: mirrors harmonics above = truly adaptive)",
+                     fontsize=11, fontweight="bold")
+        if col == 0:
+            ax.set_ylabel("Frequency bin", fontsize=11)
+        ax.set_xlabel("Time frame", fontsize=11)
+
+    epoch_str = ", ".join(f"{SFC_SEEDS[i]['label']}@ep{epochs[i]}" for i in range(len(epochs)))
+    fig.suptitle(
+        "AdapTIGER: Does Attention Track Input Frequency Structure?\n"
+        "Good (truly adaptive): bottom mirrors top's harmonics & onsets.  "
+        "Bad (diverse by regularization only): bottom appears random/noisy.\n"
+        f"(mean of 3 seeds: {epoch_str})",
+        fontsize=13, fontweight="bold", y=1.05,
+    )
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved Chart 5: {output_path}")
+
+
+# ---------------------------------------------------------------------------
+# Chart 6 – Per-head positional bias (SFC Paper Fig.4 style)
+# ---------------------------------------------------------------------------
+
+def plot_chart6_per_head_bias(models, band_widths, epochs, output_path):
+    """Chart 6: Default vs learned per-head positional bias with softmax.
+
+    Replicates SFC Paper Fig.4.  Good behavior: learned biases are peakier
+    than default, indicating the model learns to specialize frequency regions.
+    """
+    n_heads = models[0].sfc_encoder.attn.n_heads
+    n_freq = models[0].sfc_encoder.n_freq
+    n_bands = models[0].sfc_encoder.n_bands
+
+    # Recompute default bias from initialization formula (sfc.py:build_position_bias)
+    bias = torch.zeros(1, 1, n_bands, n_freq)
+    start = 0
+    for k in range(n_bands):
+        w = int(band_widths[k])
+        end = start + w
+        center = (start + end) / 2.0
+        half_bw = w / 2.0 + 1.0
+        f = torch.arange(n_freq, dtype=torch.float32)
+        inside = (f >= start) & (f < end)
+        left = f < start
+        right = f >= end
+        bias[0, 0, k, inside] = -(f[inside] - center).abs() / half_bw
+        bias[0, 0, k, left] = f[left] - start
+        bias[0, 0, k, right] = (end - 1) - f[right]
+        start = end
+    bias = -torch.log1p(bias.abs())
+    default_softmax = torch.softmax(bias[0, 0], dim=-1).numpy()  # (K, F)
+
+    # Collect learned biases from all seeds, average per head
+    all_biases = []
+    for model in models:
+        pb = model.sfc_encoder.pos_bias.detach()  # (1, H, K, F)
+        all_biases.append(pb.squeeze(0).numpy())  # (H, K, F)
+    mean_biases = np.mean(all_biases, axis=0)  # (H, K, F)
+
+    # Apply softmax per head (SFC paper convention)
+    learned_softmax = []
+    for h in range(n_heads):
+        pb_h = torch.tensor(mean_biases[h])
+        learned_softmax.append(torch.softmax(pb_h, dim=-1).numpy())
+
+    n_cols = 1 + n_heads
+    fig, axes = plt.subplots(1, n_cols, figsize=(8 * n_cols, 6))
+
+    # Default bias
+    im = axes[0].imshow(default_softmax, aspect="auto", origin="lower",
+                        cmap="viridis", interpolation="nearest")
+    axes[0].set_title("Default Position Bias (softmax)\n"
+                      "smooth log-compressed curve (before training)",
+                      fontsize=11, fontweight="bold")
+    axes[0].set_xlabel("Key index (frequency bin)", fontsize=10)
+    axes[0].set_ylabel("Query index (band)", fontsize=10)
+
+    # Learned per-head biases
+    for h in range(n_heads):
+        ax = axes[1 + h]
+        im = ax.imshow(learned_softmax[h], aspect="auto", origin="lower",
+                       cmap="viridis", interpolation="nearest")
+        ax.set_title(f"Learned Head {h} (softmax, mean 3 seeds)\n"
+                     "good: peakier than default = head specializes",
+                     fontsize=11, fontweight="bold")
+        ax.set_xlabel("Key index (frequency bin)", fontsize=10)
+        if h == 0:
+            ax.set_ylabel("Query index (band)", fontsize=10)
+
+    plt.colorbar(im, ax=axes.tolist(), shrink=0.8, pad=0.02, fraction=0.04,
+                 label="Softmax probability")
+
+    epoch_str = ", ".join(f"{SFC_SEEDS[i]['label']}@ep{epochs[i]}" for i in range(len(epochs)))
+    fig.suptitle(
+        "AdapTIGER: Per-Head Positional Bias (SFC Paper Fig.4 Style)\n"
+        "Good: learned biases peakier than default = heads specialize in different freq regions.  "
+        "Bad: identical to default = no specialization.\n"
+        f"({epoch_str})",
+        fontsize=13, fontweight="bold", y=1.08,
+    )
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved Chart 6: {output_path}")
+
+
+# ---------------------------------------------------------------------------
+# Chart 7 – Multi-sample attention difference (input-adaptivity proof)
+# ---------------------------------------------------------------------------
+
+def plot_chart7_attention_difference(models, test_dir, epochs, output_path):
+    """Chart 7: Attention difference between two different inputs.
+
+    If truly adaptive, the difference map should be large where inputs differ
+    spectrally, and near-zero where they share similar frequency content.
+    """
+    pairs = [(0, 5), (0, 15)]
+
+    fig, axes = plt.subplots(3, len(pairs), figsize=(9 * len(pairs), 14))
+
+    for col, (idx_a, idx_b) in enumerate(pairs):
+        wav_a, _ = get_test_audio(test_dir, idx=idx_a)
+        wav_b, _ = get_test_audio(test_dir, idx=idx_b)
+
+        # Compute per-frame attention for both inputs, averaged across seeds
+        attn_a_list, attn_b_list = [], []
+        log_mag_a, log_mag_b = None, None
+        for model in models:
+            a_spec, a_mag, _ = compute_per_frame_attention(model, wav_a)
+            b_spec, b_mag, _ = compute_per_frame_attention(model, wav_b)
+            attn_a_list.append(a_spec)
+            attn_b_list.append(b_spec)
+            if log_mag_a is None:
+                log_mag_a, log_mag_b = a_mag, b_mag
+
+        mean_a = np.mean(attn_a_list, axis=0)  # (T, F)
+        mean_b = np.mean(attn_b_list, axis=0)  # (T, F)
+
+        # Truncate to common length
+        min_t = min(mean_a.shape[0], mean_b.shape[0])
+        mean_a, mean_b = mean_a[:min_t], mean_b[:min_t]
+        log_mag_a_t = log_mag_a[:, :min_t]
+        log_mag_b_t = log_mag_b[:, :min_t]
+
+        # Top: Log-mag spectrogram of input A
+        ax = axes[0, col]
+        ax.imshow(log_mag_a_t, aspect="auto", origin="lower", cmap="viridis",
+                  interpolation="nearest")
+        ax.set_title(f"Sample {idx_a}: Log-Magnitude Spectrogram",
+                     fontsize=11, fontweight="bold")
+        if col == 0:
+            ax.set_ylabel("Frequency bin", fontsize=11)
+
+        # Middle: Log-mag spectrogram of input B
+        ax = axes[1, col]
+        ax.imshow(log_mag_b_t, aspect="auto", origin="lower", cmap="viridis",
+                  interpolation="nearest")
+        ax.set_title(f"Sample {idx_b}: Log-Magnitude Spectrogram",
+                     fontsize=11, fontweight="bold")
+        if col == 0:
+            ax.set_ylabel("Frequency bin", fontsize=11)
+
+        # Bottom: Absolute attention difference
+        ax = axes[2, col]
+        diff = np.abs(mean_a - mean_b).T  # (F, T)
+        im = ax.imshow(diff, aspect="auto", origin="lower", cmap="hot",
+                       interpolation="nearest")
+        ax.set_title(f"|Attn(sample {idx_a}) - Attn(sample {idx_b})|\n"
+                     "(good: large where inputs differ spectrally = adaptive)",
+                     fontsize=11, fontweight="bold")
+        if col == 0:
+            ax.set_ylabel("Frequency bin", fontsize=11)
+        ax.set_xlabel("Time frame", fontsize=11)
+        plt.colorbar(im, ax=ax, shrink=0.8, label="|Attention difference|")
+
+    epoch_str = ", ".join(f"{SFC_SEEDS[i]['label']}@ep{epochs[i]}" for i in range(len(epochs)))
+    fig.suptitle(
+        "AdapTIGER: Attention Adapts to Different Inputs\n"
+        "Good (truly adaptive): difference map is large where inputs have different spectral content.  "
+        "Bad (static): difference map is near-zero everywhere.\n"
+        f"(mean of 3 seeds: {epoch_str})",
+        fontsize=13, fontweight="bold", y=1.04,
+    )
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    plt.savefig(pdf_path, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved Chart 7: {output_path}")
+
+
 def main():
     # Load all 3 seed models
     models, epochs = [], []
@@ -915,6 +1250,27 @@ def main():
     print("Generating Chart 4: Val loss trajectory...")
     plot_chart4_val_loss_trajectory(
         os.path.join(OUTPUT_DIR, "sfc_val_loss_trajectory.png"),
+    )
+
+    # Chart 5: Attention-weight spectrogram (SFC Paper Fig.5 style)
+    print("Generating Chart 5: Attention-weight spectrogram (SFC Fig.5 style)...")
+    plot_chart5_attention_spectrogram(
+        models, TEST_DIR, epochs,
+        os.path.join(OUTPUT_DIR, "sfc_attention_spectrogram.png"),
+    )
+
+    # Chart 6: Per-head positional bias (SFC Paper Fig.4 style)
+    print("Generating Chart 6: Per-head positional bias...")
+    plot_chart6_per_head_bias(
+        models, band_widths, epochs,
+        os.path.join(OUTPUT_DIR, "sfc_per_head_bias.png"),
+    )
+
+    # Chart 7: Multi-sample attention difference (input-adaptivity proof)
+    print("Generating Chart 7: Attention difference between inputs...")
+    plot_chart7_attention_difference(
+        models, TEST_DIR, epochs,
+        os.path.join(OUTPUT_DIR, "sfc_attention_difference.png"),
     )
 
     print("Done!")

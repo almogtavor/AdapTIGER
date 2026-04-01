@@ -256,6 +256,30 @@ EXPERIMENTS = [
         "marker": "P",
         "jobs": [213706],
     },
+    {
+        "label": "AdapTIGER v15 (seed=1337)",
+        "color": "#8B5CF6",
+        "marker": "d",
+        "jobs": [214651],
+    },
+    {
+        "label": "AdapTIGER v15 (seed=1338)",
+        "color": "#7C3AED",
+        "marker": "d",
+        "jobs": [214644],
+    },
+    {
+        "label": "AdapTIGER v15 (seed=1339)",
+        "color": "#6D28D9",
+        "marker": "d",
+        "jobs": [214645],
+    },
+    {
+        "label": "Baseline (seed=1339)",
+        "color": "#374151",
+        "marker": "s",
+        "jobs": [214894],
+    },
 ]
 
 

@@ -79,6 +79,7 @@ class AudioLightningModule(pl.LightningModule):
 
     def training_step(self, batch, batch_nb):
         mixtures, targets, _ = batch
+        setattr(self.audio_model, "_current_epoch", int(self.current_epoch))
         
         new_targets = []
         min_len = -1
@@ -105,6 +106,7 @@ class AudioLightningModule(pl.LightningModule):
                     
                 mixtures = targets.sum(1)
         # print(mixtures.shape)
+        setattr(self.audio_model, "_current_epoch", int(self.current_epoch))
         est_sources = self(mixtures)
         loss = self.loss_func["train"](est_sources, targets)
 
@@ -130,18 +132,59 @@ class AudioLightningModule(pl.LightningModule):
                      prog_bar=True, sync_dist=True, logger=True)
 
         band_sigreg_loss = getattr(self.audio_model, '_band_sigreg_loss', None)
+        band_collapse_loss = getattr(self.audio_model, '_band_collapse_loss', None)
         band_target_ratio = getattr(self.audio_model, 'band_sigreg_target_ratio', 0.0)
         band_fixed_lambda = getattr(self.audio_model, 'band_collapse_lambda', 0.0)
-        if band_sigreg_loss is not None and band_fixed_lambda > 0:
-            warmup_epochs = max(0, int(getattr(self.audio_model, 'band_sigreg_warmup_epochs', 12)))
-            warmup = 1.0 if warmup_epochs == 0 else min(1.0, self.current_epoch / warmup_epochs)
-            loss = loss + warmup * band_fixed_lambda * band_sigreg_loss
-            self.log("band_collapse_lambda", torch.tensor(band_fixed_lambda, device=loss.device),
+        band_feature_sigreg_lambda = getattr(self.audio_model, 'band_feature_sigreg_lambda', 0.0)
+        band_feature_sigreg_start_factor = getattr(self.audio_model, 'band_feature_sigreg_start_factor', 0.25)
+        band_feature_sigreg_full_epoch = max(0, int(getattr(self.audio_model, 'band_feature_sigreg_full_epoch', 10)))
+        band_smooth_loss = getattr(self.audio_model, '_band_smooth_loss', None)
+        band_smooth_lambda = getattr(self.audio_model, 'band_smooth_lambda', 0.0)
+        band_smooth_warmup_epochs = max(0, int(getattr(self.audio_model, 'band_smooth_warmup_epochs', 0)))
+
+        if band_sigreg_loss is not None and band_feature_sigreg_lambda > 0:
+            if band_feature_sigreg_full_epoch == 0:
+                sigreg_schedule = 1.0
+            else:
+                sigreg_schedule = min(1.0, self.current_epoch / band_feature_sigreg_full_epoch)
+            sigreg_schedule = band_feature_sigreg_start_factor + (1.0 - band_feature_sigreg_start_factor) * sigreg_schedule
+            loss = loss + sigreg_schedule * band_feature_sigreg_lambda * band_sigreg_loss
+            self.log("band_feature_sigreg_lambda", torch.tensor(band_feature_sigreg_lambda, device=loss.device),
                      on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
-            self.log("band_collapse_weighted", (warmup * band_fixed_lambda * band_sigreg_loss).detach(),
+            self.log("band_feature_sigreg_weighted",
+                     (sigreg_schedule * band_feature_sigreg_lambda * band_sigreg_loss).detach(),
                      on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
             self.log("band_sigreg_loss", band_sigreg_loss.detach(), on_epoch=True,
                      prog_bar=True, sync_dist=True, logger=True)
+
+        if band_smooth_loss is not None and band_smooth_lambda > 0:
+            smooth_schedule = 1.0 if band_smooth_warmup_epochs == 0 else min(1.0, self.current_epoch / band_smooth_warmup_epochs)
+            loss = loss + smooth_schedule * band_smooth_lambda * band_smooth_loss
+            self.log("band_smooth_lambda", torch.tensor(band_smooth_lambda, device=loss.device),
+                     on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
+            self.log("band_smooth_weighted", (smooth_schedule * band_smooth_lambda * band_smooth_loss).detach(),
+                     on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
+            self.log("band_smooth_loss", band_smooth_loss.detach(), on_epoch=True,
+                     prog_bar=True, sync_dist=True, logger=True)
+
+        if band_collapse_loss is not None and band_fixed_lambda > 0:
+            start_epoch = max(0, int(getattr(self.audio_model, 'band_collapse_start_epoch', 0)))
+            full_epoch = getattr(self.audio_model, 'band_collapse_full_epoch', None)
+            if full_epoch is None:
+                full_epoch = max(0, int(getattr(self.audio_model, 'band_sigreg_warmup_epochs', 12)))
+            if full_epoch <= start_epoch:
+                collapse_schedule = 1.0 if self.current_epoch >= start_epoch else 0.0
+            elif self.current_epoch <= start_epoch:
+                collapse_schedule = 0.0
+            else:
+                collapse_schedule = min(1.0, (self.current_epoch - start_epoch) / (full_epoch - start_epoch))
+            loss = loss + collapse_schedule * band_fixed_lambda * band_collapse_loss
+            self.log("band_collapse_lambda", torch.tensor(band_fixed_lambda, device=loss.device),
+                     on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
+            self.log("band_collapse_weighted", (collapse_schedule * band_fixed_lambda * band_collapse_loss).detach(),
+                     on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
+            self.log("band_collapse_schedule", torch.tensor(float(collapse_schedule), device=loss.device),
+                     on_epoch=True, prog_bar=False, sync_dist=True, logger=True)
         elif band_sigreg_loss is not None and band_target_ratio > 0:
             warmup_epochs = max(0, int(getattr(self.audio_model, 'band_sigreg_warmup_epochs', 12)))
             warmup = 1.0 if warmup_epochs == 0 else min(1.0, self.current_epoch / warmup_epochs)
@@ -150,7 +193,6 @@ class AudioLightningModule(pl.LightningModule):
             self.log("band_sigreg_loss", band_sigreg_loss.detach(), on_epoch=True,
                      prog_bar=True, sync_dist=True, logger=True)
 
-        band_collapse_loss = getattr(self.audio_model, '_band_collapse_loss', None)
         if band_collapse_loss is not None:
             self.log("band_collapse_loss", band_collapse_loss.detach(), on_epoch=True,
                      prog_bar=True, sync_dist=True, logger=True)
@@ -195,6 +237,7 @@ class AudioLightningModule(pl.LightningModule):
 
 
     def validation_step(self, batch, batch_nb, dataloader_idx):
+        setattr(self.audio_model, "_current_epoch", int(self.current_epoch))
         # cal val loss
         if dataloader_idx == 0:
             mixtures, targets, _ = batch

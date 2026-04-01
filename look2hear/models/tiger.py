@@ -535,10 +535,20 @@ class TIGER(BaseModel):
         sigreg_n_quad=32,
         band_sigreg_target_ratio=0.0,
         band_collapse_lambda=0.0,
+        band_collapse_start_epoch=0,
+        band_collapse_full_epoch=None,
+        band_feature_sigreg_lambda=0.0,
+        band_feature_sigreg_start_factor=0.25,
+        band_feature_sigreg_full_epoch=10,
+        band_smooth_lambda=0.0,
+        band_smooth_warmup_epochs=0,
         adaptivity_reg_target_ratio=0.0,
         band_sigreg_warmup_epochs=12,
         adaptivity_reg_warmup_epochs=0,
         adaptivity_buffer_size=12,
+        pos_bias_scale_start=1.0,
+        pos_bias_scale_end=1.0,
+        pos_bias_scale_epochs=0,
         # Deprecated params kept for checkpoint/config compat (ignored)
         adaptive_boundaries=False, boundary_tau=0.7, boundary_router=False,
         router_alpha=0.1, router_warmup_epochs=0, boundary_warmup_epochs=0,
@@ -574,19 +584,34 @@ class TIGER(BaseModel):
         self.sigreg_lambda = sigreg_lambda
         self.band_sigreg_target_ratio = band_sigreg_target_ratio
         self.band_collapse_lambda = band_collapse_lambda
+        self.band_collapse_start_epoch = band_collapse_start_epoch
+        self.band_collapse_full_epoch = band_collapse_full_epoch
+        self.band_feature_sigreg_lambda = band_feature_sigreg_lambda
+        self.band_feature_sigreg_start_factor = band_feature_sigreg_start_factor
+        self.band_feature_sigreg_full_epoch = band_feature_sigreg_full_epoch
+        self.band_smooth_lambda = band_smooth_lambda
+        self.band_smooth_warmup_epochs = band_smooth_warmup_epochs
         self.adaptivity_reg_target_ratio = adaptivity_reg_target_ratio
         self.band_sigreg_warmup_epochs = band_sigreg_warmup_epochs
         self.adaptivity_reg_warmup_epochs = adaptivity_reg_warmup_epochs
+        self.pos_bias_scale_start = pos_bias_scale_start
+        self.pos_bias_scale_end = pos_bias_scale_end
+        self.pos_bias_scale_epochs = pos_bias_scale_epochs
         self._sigreg_loss = None
         self._band_sigreg_loss = None
         self._band_collapse_loss = None
+        self._band_smooth_loss = None
         self._adaptivity_reward = None
         self._adaptivity = None
         self._band_cosine_offdiag = None
         self._band_eff_rank = None
         if use_sfc:
             from .sfc import SFCEncoder, SFCDecoder
-            use_band_sigreg = (sigreg_lambda > 0) or (band_sigreg_target_ratio > 0)
+            use_band_sigreg = (
+                (sigreg_lambda > 0)
+                or (band_sigreg_target_ratio > 0)
+                or (band_feature_sigreg_lambda > 0)
+            )
             sigreg_config = dict(n_proj=sigreg_n_proj, n_quad=sigreg_n_quad) if use_band_sigreg else None
             self.sfc_encoder = SFCEncoder(
                 self.enc_dim, self.nband, self.feature_dim, self.band_width,
@@ -594,6 +619,9 @@ class TIGER(BaseModel):
                 sigreg_config=sigreg_config,
                 track_adaptivity=True,
                 attn_buffer_size=adaptivity_buffer_size,
+                pos_bias_scale_start=pos_bias_scale_start,
+                pos_bias_scale_end=pos_bias_scale_end,
+                pos_bias_scale_epochs=pos_bias_scale_epochs,
             )
             self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads)
         else:
@@ -649,12 +677,22 @@ class TIGER(BaseModel):
                           return_complex=True)
 
         spec_RI = torch.stack([spec.real, spec.imag], 1)  # B*nch, 2, F, T
+        self._sigreg_loss = None
+        self._band_sigreg_loss = None
+        self._band_collapse_loss = None
+        self._band_smooth_loss = None
+        self._adaptivity_reward = None
+        self._adaptivity = None
+        self._band_cosine_offdiag = None
+        self._band_eff_rank = None
 
         if self.use_sfc:
+            self.sfc_encoder.schedule_epoch = int(getattr(self, "_current_epoch", 0))
             subband_feature = self.sfc_encoder(spec_RI)
             self._sigreg_loss = self.sfc_encoder._sigreg_loss
             self._band_sigreg_loss = self.sfc_encoder._band_sigreg_loss
             self._band_collapse_loss = self.sfc_encoder._band_collapse_loss
+            self._band_smooth_loss = self.sfc_encoder._band_smooth_loss
             self._adaptivity_reward = self.sfc_encoder._adaptivity_reward
             self._adaptivity = self.sfc_encoder._adaptivity
             self._band_cosine_offdiag = self.sfc_encoder._band_cosine_offdiag

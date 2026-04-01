@@ -619,6 +619,7 @@ So raw-feature `SIGReg` is useful as a *measurement* and maybe as a *secondary t
 | v12 | 212396/97/98 | 48 | 2 | ~734K | weak adaptivity reward + raw-feature SIGReg | 0-1 | 0.009-0.018 (`adaptivity_l2`) | **Failed.** Raw-feature SIGReg allowed blockwise prototype collapse. |
 | **v13** | **212461/62/63** | **48** | **2** | **~734K** | **weak adaptivity reward + Gram-row SIGReg** | **14** | **TBD** | **Failed early.** Gram-row `SIGReg` still allowed grouped collapse (`top5 barrier ~5.6-5.7`, `offdiag cos ~0.88-0.91`). |
 | **v14** | **213704/05/06** | **48** | **2** | **~734K** | **weak adaptivity reward + top-5% cosine barrier, fixed `lambda=0.333`** | **8-9** | **0.0071-0.0085 (`adaptivity_l2`)** | **Promising, not done.** Catastrophic duplicate collapse is largely fixed, but the geometry is still not baseline-level and the val gap remains. |
+| **v15** | **214651/44/45** | **48** | **2** | **~734K** | **loss curriculum: L_smooth(ep0) + L_sigreg(0.25→1.0,ep10) + L_topk(ep4→15) + pos_bias 2.0→1.0** | **0 (training)** | **TBD** | **Training.** Three-pronged diversity: smooth structure + SIGReg distribution + delayed topk barrier + amplified positional prior. |
 
 ## Adaptivity Trend (adapt_top10 over epochs)
 
@@ -825,3 +826,85 @@ One more subtle point: if you say “the loss will go down more at the start,”
 - `smoothness`
 - `offdiag cosine`
 - `effective rank`
+
+## v15: Loss Curriculum + Positional Prior Annealing (2026-04-01)
+
+### Motivation from v14 visualization analysis
+
+Ran comprehensive interpretability analysis on v14 at epoch 9 (3 seeds), including new SFC-paper-style plots:
+
+1. **Attention-weight spectrogram** (SFC Paper Fig.5 style): Confirmed v14 is **genuinely input-adaptive** — attention spectrograms clearly mirror input log-magnitude spectrograms (harmonics, onsets, spectral envelope). This is not just “diverse by regularization.”
+
+2. **Per-head positional bias** (SFC Paper Fig.4 style): Both heads are still nearly identical to the initialization curve at epoch 9. **No head specialization has occurred yet.** The model hasn’t diverged from the positional prior enough to develop specialized frequency processing.
+
+3. **Attention difference maps**: Cross-input attention differences are structured and correlate with spectral content differences between inputs, confirming genuine per-input adaptation.
+
+4. **Band cosine similarity**: v14 eff_rank ~20-24/67 (much better than v13’s ~1.8, but still below baseline’s 56.5). Top-k cosine barrier working well.
+
+### Key insight driving v15 design
+
+The v14 analysis revealed that band diversity is real and the attention is genuinely adaptive, but:
+- Heads haven’t specialized (both look like initialization)
+- Band geometry still 3x worse than baseline on smoothness
+- The top-k barrier was the only diversity mechanism, with no structural shaping
+
+This suggested a **loss curriculum** approach: different objectives at different timescales.
+
+### v15 changes
+
+**New loss: `L_smooth` (prior-aligned smoothness)**
+- `_band_smoothness_loss()` in sfc.py
+- Computes pairwise cosine similarity between all band features
+- Extracts similarity profile at each distance offset (bands 1 apart, 2 apart, etc.)
+- Penalizes: (a) MSE to the target profile derived from the initial positional bias, (b) monotonic violations (closer bands must be more similar than distant ones)
+- `band_smooth_lambda: 1.0`, active from epoch 0 (no warmup)
+- Rationale: maintains the structural relationship between bands that the positional prior implies
+
+**Re-enabled: `L_sigreg` on features (gradual ramp)**
+- `band_feature_sigreg_lambda: 1.0`, `start_factor: 0.25`, ramps to full by epoch 10
+- Provides softer distributional diversity pressure alongside the hard top-k barrier
+- Low start factor prevents overwhelming the separation loss early
+
+**Modified: `L_topk` (delayed start)**
+- `band_collapse_start_epoch: 4`, `band_collapse_full_epoch: 15`
+- Zero weight for epochs 0-3, linear ramp to full by epoch 15
+- Allows the model to first establish basic separation and positional structure before the hard barrier kicks in
+- Delayed start is compensated by the amplified positional bias (see below)
+
+**New: Positional bias scale schedule**
+- `pos_bias_scale_start: 2.0` → `pos_bias_scale_end: 1.0` over 15 epochs
+- Multiplies learned pos_bias by a decaying scale factor
+- 2x amplification early forces stronger frequency-localized attention from the start
+- Acts as implicit anti-collapse mechanism during the L_topk-free early epochs
+- Relaxing to 1.0 allows the model to learn flexible patterns later
+
+**Unchanged: Adaptivity reward**
+- `adaptivity_reg_target_ratio: 0.02`, no warmup — same as v14
+
+### Loss schedule visualization
+
+```
+Epoch:  0----4---------10--------15--------->
+L_smooth:  |████████████████████████████████|  (λ=1.0, full from epoch 0)
+L_sigreg:  |▃▄▅▆▇████████████████████████████|  (λ=1.0, 0.25→1.0 by ep10)
+L_topk:    |      ▁▂▃▄▅▆▇█████████████████|  (λ=0.333, 0 until ep4, full by ep15)
+Pos bias:  |████▇▆▅▄▃▂▁████████████████████|  (2.0→1.0 over 15 epochs)
+Adapt:     |████████████████████████████████|  (unchanged, ratio=0.02)
+```
+
+### Jobs
+
+| Job ID | Seed | Node | Partition | Config |
+|--------|------|------|-----------|--------|
+| 214651 | 1337 | n-204 | killable | tiger-sfc-v15-3s.yml |
+| 214644 | 1338 | n-205 | killable | tiger-sfc-v15-3s-seed1338.yml |
+| 214645 | 1339 | n-203 | killable | tiger-sfc-v15-3s-seed1339.yml |
+
+Also launched: Baseline TIGER seed 1339 (job 214894, s-002, studentkillable) to complete the 3-seed baseline reference.
+
+### What to watch
+
+- **Epochs 0-4** (no L_topk): Does the amplified pos bias + L_smooth prevent collapse? Check `band_cosine_offdiag` and `band_eff_rank`.
+- **Epochs 4-15** (L_topk ramping): Does the delayed start help or hurt? Compare collapse metrics at epoch 10 vs v14 at epoch 10.
+- **Head specialization**: Do the two heads diverge from the default bias? Re-run per-head bias visualization at epoch 15-20.
+- **L_sigreg magnitude**: At epoch 0, `0.25 * 1.0 * ~9.2 ≈ 2.3` added to ~-3.4 separation loss. Watch for training instability.
