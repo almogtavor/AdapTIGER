@@ -59,11 +59,18 @@ V17_SEEDS = [
     {"label": "v17-s1339", "ckpt_dir": "TIGER-SFC-v17-3s-217191", "config": "tiger-sfc-v17-3s-seed1339.yml"},
 ]
 
-# v18 seeds (current primary – safety-net barrier + second-derivative smoothness)
-SFC_SEEDS = [
+# v18 seeds (safety-net barrier + second-derivative smoothness)
+V18_SEEDS = [
     {"label": "v18-s1337", "ckpt_dir": "TIGER-SFC-v18-3s-217568", "config": "tiger-sfc-v18-3s.yml"},
     {"label": "v18-s1338", "ckpt_dir": "TIGER-SFC-v18-3s-217569", "config": "tiger-sfc-v18-3s-seed1338.yml"},
     {"label": "v18-s1339", "ckpt_dir": "TIGER-SFC-v18-3s-217570", "config": "tiger-sfc-v18-3s-seed1339.yml"},
+]
+
+# v19 seeds (current primary – SVD query init, d_inner=32, collapse_lambda=1.0)
+SFC_SEEDS = [
+    {"label": "v19-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-218970", "config": "tiger-sfc-v19-3s.yml"},
+    {"label": "v19-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-218971", "config": "tiger-sfc-v19-3s-seed1338.yml"},
+    {"label": "v19-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-218972", "config": "tiger-sfc-v19-3s-seed1339.yml"},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
@@ -766,8 +773,8 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
             fontweight="bold",
         )
 
-    fig.colorbar(top_im, ax=axes[0, :].ravel().tolist(), shrink=0.82, label="Cosine similarity")
-    fig.colorbar(bottom_im, ax=axes[1, :].ravel().tolist(), shrink=0.82, label="Cosine similarity")
+    fig.colorbar(top_im, ax=axes[0, :].ravel().tolist(), shrink=0.82, anchor=(0.0, 1.0), label="Cosine similarity")
+    fig.colorbar(bottom_im, ax=axes[1, :].ravel().tolist(), shrink=0.82, anchor=(0.0, 0.0), label="Cosine similarity")
     fig.suptitle(
         "Band Feature Diversity: Within-Sample vs Dataset-Average Similarity\n"
         "Top row matches the training-time collapse objective; bottom row shows harsher prototype similarity after averaging across samples.\n"

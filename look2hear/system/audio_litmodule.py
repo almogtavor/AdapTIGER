@@ -174,7 +174,7 @@ class AudioLightningModule(pl.LightningModule):
                 full_epoch = max(0, int(getattr(self.audio_model, 'band_sigreg_warmup_epochs', 12)))
             if full_epoch <= start_epoch:
                 collapse_schedule = 1.0 if self.current_epoch >= start_epoch else 0.0
-            elif self.current_epoch <= start_epoch:
+            elif self.current_epoch < start_epoch:
                 collapse_schedule = 0.0
             else:
                 collapse_schedule = min(1.0, (self.current_epoch - start_epoch) / (full_epoch - start_epoch))

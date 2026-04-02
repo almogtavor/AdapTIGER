@@ -1222,3 +1222,137 @@ Key properties:
 - **Val loss**: With less auxiliary loss interference, the separation loss should dominate more. Expect cleaner convergence.
 - **Seed sensitivity**: With orthogonal losses, variance across seeds should be lower than v16's 3.2 dB spread.
 - **Band cosine heatmap**: Should show gradual transitions between bands rather than sharp blocks of high/low similarity.
+
+### v18 Results (epoch 12)
+
+| Seed | Val Loss | band_cosine_offdiag | band_collapse_loss |
+|------|----------|--------------------|--------------------|
+| 1337 | -9.96 | 0.978 | 0.079 |
+| 1338 | -5.43 | 0.981 | 0.079 |
+| 1339 | -5.72 | 0.978 | 0.080 |
+
+**Verdict: seed sensitivity is severe (~4.3 dB gap) and band collapse is universal.**
+
+Two root causes identified:
+
+1. **Random query init lottery**: Encoder/decoder queries initialized as `torch.randn * 0.02`
+   are the sole learned band-identity representation. Different seeds → different initial
+   directions → different early attention patterns → divergent training trajectories.
+   Regular TIGER has no such problem because band identity is fixed (hardcoded band_width array).
+
+2. **Collapse barrier too weak**: `band_collapse_lambda=0.333` with `(excess)^2` penalty gives
+   only ~0.02 weighted loss vs main loss of ~-10 (0.2%). Also, schedule bug: epoch 0 gets
+   `collapse_schedule=0.0` due to `<=` comparison, so no penalty in the critical first epoch.
+
+---
+
+## v19 — SVD Query Init + Stronger Collapse Barrier
+
+### Changes from v18
+
+**1. Deterministic SVD query init (code change in `sfc.py`)**
+
+Replaced `torch.randn(n_bands, d_inner) * 0.02` with SVD-derived directions from the
+position bias matrix. For the encoder:
+
+```python
+bias_2d = enc_bias[0, 0]  # (67, 321) — prior attention structure
+U, S, _ = torch.linalg.svd(bias_2d, full_matrices=False)
+q_init = U[:, :d_inner]   # (67, 32) — top-32 left singular vectors (directions only)
+q_init = q_init * (0.02 / q_init.std())  # rescale to match original magnitude
+self.queries = nn.Parameter(q_init)
+```
+
+Same for decoder with the transposed bias `(321, 67)`.
+
+#### Why random init caused severe seed sensitivity
+
+The queries `(67, d_inner)` are the **sole learned representation of band identity** in SFC.
+In regular TIGER, band identity is hardcoded via the `band_width` array — frequency bins are
+deterministically assigned to bands. SFC replaces this with cross-attention where the queries
+determine *which* frequency bins each band attends to.
+
+With `torch.randn * 0.02`, different seeds place these tiny query vectors in completely
+different regions of the d-dimensional space. This cascades:
+
+1. **Epoch 0**: Different initial query directions → different QK dot products → different
+   attention weights → different frequency-to-band routing from the very first forward pass.
+2. **Auxiliary losses diverge**: The three auxiliary losses (collapse barrier, smoothness,
+   SIGReg) all operate on `band_feats` — the time-averaged cross-attention output. Different
+   initial routing → different gram matrices → different gradient signals.
+3. **Early dynamics lock in**: By epoch 5, seed 1337 had val_loss -6.06 while seeds 1338/1339
+   were at -3.03/-3.96. The gap kept widening. The position bias (deterministic) provides a
+   prior, but it acts as an additive term in attention scores — it cannot override queries
+   that point in unhelpful directions.
+
+The result: **4.3 dB gap** at epoch 12 (-9.96 vs -5.43) from identical architectures and
+hyperparameters. This is not a normal seed-sensitivity issue — it's a structural problem where
+a tiny parameter (67×48 = 3,216 values at scale 0.02) controls the entire routing mechanism.
+
+#### Why SVD of the position bias
+
+The position bias B ∈ ℝ^{67×321} encodes the prior attention structure: row k describes
+how strongly band k should attend to each of the 321 frequency bins. This is the same
+information that TIGER hardcodes via `band_width`.
+
+SVD decomposes B = UΣVᵀ where U ∈ ℝ^{67×67} has orthonormal columns. Taking U[:, :32]
+gives each band a 32-D vector that is its projection onto the 32 most important structural
+axes of B. Key properties:
+
+- **Deterministic**: identical across all seeds — eliminates the lottery.
+- **Structurally informed**: bands with similar prior attention patterns get similar query
+  vectors; distinct bands get distinct vectors.
+- **Orthogonal columns**: the 32 query dimensions are maximally independent, which helps
+  prevent the collapse problem (bands start well-separated in query space).
+
+#### Why U_k without Σ_k scaling
+
+Two options were considered:
+- **U_k only** (directions): each band gets a 32-D unit-length direction, then uniformly
+  rescaled to std≈0.02.
+- **U_k·Σ_k** (directions × importance): each band's vector is additionally scaled by the
+  singular values, so components that explain more variance in B get larger magnitudes.
+
+We chose **U_k only** because:
+1. **Σ_k compresses effective dimensionality**: the top 2-3 singular values of B dominate
+   (they capture broad spectral trends). U_k·Σ_k would make those dimensions overwhelm the
+   rest, effectively giving ~3-D queries in 32-D space.
+2. **Equal-magnitude bands**: with U_k, all bands start at similar norms. With Σ_k scaling,
+   bands that project strongly onto dominant components get "louder" queries.
+3. **q_proj learns its own scaling**: the queries pass through a Linear layer before entering
+   attention. That layer will learn optimal magnitudes — we just need the init to provide
+   good *directions*, not optimal scales.
+
+This eliminates the seed lottery — all seeds start with identical queries reflecting
+the band prior. Queries remain learnable and can adapt during training.
+
+**2. d_inner reduced 48→32**
+
+32 dimensions suffice (the bias matrix has rank ≤ 67, and the top 32 components capture
+essentially all variance). Reduces parameter count in SFC encoder/decoder.
+
+**3. band_collapse_lambda bumped 0.333→1.0**
+
+3× stronger collapse penalty. At full strength with cos≈1.0:
+`1.0 * 0.3^2 = 0.09` weighted loss (vs 0.03 before). Still modest but more visible
+against the main loss.
+
+**4. Collapse schedule bug fixed (code change in `audio_litmodule.py`)**
+
+Changed `elif self.current_epoch <= start_epoch` to `< start_epoch` so the collapse
+barrier is active from epoch 0 (previously off for the entire first epoch).
+
+### Jobs
+
+| Job ID | Seed | Node | Partition | Config |
+|--------|------|------|-----------|--------|
+| 218970 | 1337 | TBD | killable | tiger-sfc-v19-3s.yml |
+| 218971 | 1338 | TBD | killable | tiger-sfc-v19-3s-seed1338.yml |
+| 218972 | 1339 | TBD | killable | tiger-sfc-v19-3s-seed1339.yml |
+
+### What to watch
+
+- **Seed convergence**: All 3 seeds should now follow similar trajectories (the whole point of SVD init). Gap should be <1 dB, not 4.3 dB.
+- **band_cosine_offdiag**: Should be lower than v18's 0.98 with the stronger collapse barrier.
+- **Val loss**: With consistent init + stronger regularization, expect more stable convergence.
+- **Attention patterns**: Should still adapt during training (not frozen at SVD init).

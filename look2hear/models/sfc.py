@@ -195,8 +195,6 @@ class SFCEncoder(nn.Module):
         self.attn = LightCrossAttention(d_inner, n_heads, gated=gated_attention)
         # SwiGLU FFN with residual (SFC paper Eq. 91)
         self.ffn = SwiGLUFFN(d_inner)
-        # Learnable band queries
-        self.queries = nn.Parameter(torch.randn(n_bands, d_inner) * 0.02)
         # Project from d_inner to separator feature dim
         self.output_proj = nn.Linear(d_inner, d_model)
 
@@ -204,6 +202,15 @@ class SFCEncoder(nn.Module):
         # With normalized inputs (RMSNorm), QK scores are bounded → no EMA needed.
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
+
+        # Learnable band queries — deterministic SVD init from position bias.
+        # SVD of (n_bands, n_freq) bias → top-d_inner left singular vectors give
+        # each band a unique direction encoding its prior attention structure.
+        bias_2d = enc_bias[0, 0]  # (n_bands, n_freq)
+        U, S, _ = torch.linalg.svd(bias_2d, full_matrices=False)
+        q_init = U[:, :d_inner]  # (n_bands, d_inner) — directions only
+        q_init = q_init * (0.02 / q_init.std())  # rescale to match original init magnitude
+        self.queries = nn.Parameter(q_init)
         # Auxiliary losses and metrics.
         self._sigreg_loss = None
         self._band_sigreg_loss = None
@@ -382,8 +389,6 @@ class SFCDecoder(nn.Module):
         self.attn = LightCrossAttention(d_inner, n_heads, gated=gated_attention)
         # SwiGLU FFN with residual (SFC paper Eq. 91)
         self.ffn = SwiGLUFFN(d_inner)
-        # Learnable frequency queries
-        self.queries = nn.Parameter(torch.randn(n_freq, d_inner) * 0.02)
         # Project to mask: 4 = 2 (mag/gate sigmoid) × 2 (real/imag)
         self.output_proj = nn.Linear(d_inner, num_sources * 4)
 
@@ -391,6 +396,15 @@ class SFCDecoder(nn.Module):
         # because normalized inputs keep QK scores bounded.
         _, dec_bias = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(dec_bias)
+
+        # Learnable frequency queries — deterministic SVD init from position bias.
+        # SVD of (n_freq, n_bands) bias → top-d_inner left singular vectors give
+        # each freq bin a unique direction encoding its prior attention structure.
+        bias_2d = dec_bias[0, 0]  # (n_freq, n_bands)
+        U, S, _ = torch.linalg.svd(bias_2d, full_matrices=False)
+        q_init = U[:, :d_inner]  # (n_freq, d_inner) — directions only
+        q_init = q_init * (0.02 / q_init.std())  # rescale to match original init magnitude
+        self.queries = nn.Parameter(q_init)
 
     def forward(self, sep_output):
         """
