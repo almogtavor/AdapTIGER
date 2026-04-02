@@ -52,11 +52,18 @@ V16_SEEDS = [
     {"label": "v16-s1339", "ckpt_dir": "TIGER-SFC-v16-3s-215081", "config": "tiger-sfc-v16-3s-seed1339.yml"},
 ]
 
-# v17 seeds (current primary – all-pairs collapse barrier)
-SFC_SEEDS = [
+# v17 seeds (all-pairs collapse barrier — cancelled, never trained)
+V17_SEEDS = [
     {"label": "v17-s1337", "ckpt_dir": "TIGER-SFC-v17-3s-217189", "config": "tiger-sfc-v17-3s.yml"},
     {"label": "v17-s1338", "ckpt_dir": "TIGER-SFC-v17-3s-217190", "config": "tiger-sfc-v17-3s-seed1338.yml"},
     {"label": "v17-s1339", "ckpt_dir": "TIGER-SFC-v17-3s-217191", "config": "tiger-sfc-v17-3s-seed1339.yml"},
+]
+
+# v18 seeds (current primary – safety-net barrier + second-derivative smoothness)
+SFC_SEEDS = [
+    {"label": "v18-s1337", "ckpt_dir": "TIGER-SFC-v18-3s-217568", "config": "tiger-sfc-v18-3s.yml"},
+    {"label": "v18-s1338", "ckpt_dir": "TIGER-SFC-v18-3s-217569", "config": "tiger-sfc-v18-3s-seed1338.yml"},
+    {"label": "v18-s1339", "ckpt_dir": "TIGER-SFC-v18-3s-217570", "config": "tiger-sfc-v18-3s-seed1339.yml"},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 

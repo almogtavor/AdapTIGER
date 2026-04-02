@@ -1134,3 +1134,91 @@ the top 5%. This provides continuous decorrelation pressure:
 - **Eff rank**: Should increase substantially as more pairs get decorrelated.
 - **Smoothness**: Should stay healthy — the smooth loss is orthogonal to the barrier change.
 - **Seed sensitivity**: Broader decorrelation pressure should reduce variance across seeds.
+
+### v17 Status
+
+Cancelled before training started. The all-pairs barrier was a step in the right direction
+but still conflicted with the smoothness loss: the barrier pushed ALL similarities toward 0,
+while the smoothness loss (MSE against positional-prior target profile) expected nearby bands
+to have high similarity. Both losses were redesigned for v18.
+
+---
+
+## v18: Redesigned Auxiliary Losses — Safety-Net Barrier + Second-Derivative Smoothness (2026-04-02)
+
+### Motivation
+
+Re-reading the SFC paper revealed that **zero auxiliary losses** are used — band diversity
+comes entirely from the positional bias inductive bias. Our 4 stacked auxiliary losses were
+partially redundant and partially conflicting:
+
+- L_collapse (all-pairs log-barrier) pushed every pair toward cos=0, including neighbors
+- L_smooth (MSE against target profile) expected nearby bands to stay correlated
+- These two fought each other, causing smooth_loss to rise as collapse_loss dropped in v16
+
+The losses were redesigned with clear, orthogonal roles:
+
+### What changed from v17
+
+**1. L_collapse → safety-net barrier (code change in `sfc.py`)**
+
+Only penalizes pairs that exceed |cos| > 0.7. Below that threshold, zero penalty.
+
+```python
+excess = relu(|cos| - 0.7)
+loss = mean(excess²)
+```
+
+- cos=0.5: penalty = 0 (no interference with normal similarity)
+- cos=0.7: penalty = 0 (threshold)
+- cos=0.8: penalty = 0.01
+- cos=0.9: penalty = 0.04
+- cos=1.0: penalty = 0.09
+
+This prevents full collapse without fighting the smoothness loss or the model's natural
+band structure.
+
+**2. L_smooth → second-derivative penalty (code change in `sfc.py`)**
+
+Replaced MSE-against-target-profile with a second-derivative penalty on each row of
+the cosine similarity matrix:
+
+```python
+second_deriv = gram[:, :-2] - 2 * gram[:, 1:-1] + gram[:, 2:]
+loss = mean(|second_deriv|)
+```
+
+This directly enforces what we want: no sharp jumps in similarity between adjacent bands.
+cos(band_10, band_12) should be close to cos(band_10, band_13). The diagonal is zeroed
+to prevent self-similarity (1.0) from distorting the signal.
+
+Key properties:
+- Doesn't care about absolute similarity values
+- Doesn't impose a specific target shape
+- Orthogonal to the collapse barrier (barrier caps the max, smooth controls transitions)
+- Removed the `smooth_target_profile` buffer (no longer needed)
+
+**3. Everything else unchanged from v16/v17**
+
+- G1 gated attention (encoder + decoder)
+- L_sigreg (λ=1.0, 0.25→1.0 by epoch 10)
+- L_collapse barrier (λ=0.333, from epoch 0, full by epoch 15)
+- L_smooth (λ=1.0, from epoch 0)
+- Positional bias scale (2.0→1.0 over 15 epochs)
+- Adaptivity reward (ratio=0.02, no warmup)
+
+### Jobs
+
+| Job ID | Seed | Node | Partition | Config |
+|--------|------|------|-----------|--------|
+| 217568 | 1337 | TBD | killable | tiger-sfc-v18-3s.yml |
+| 217569 | 1338 | TBD | killable | tiger-sfc-v18-3s-seed1338.yml |
+| 217570 | 1339 | TBD | killable | tiger-sfc-v18-3s-seed1339.yml |
+
+### What to watch
+
+- **Collapse barrier magnitude**: Should be near-zero in early training (most pairs below 0.7), then stay low if the positional bias is doing its job. If it spikes, bands are collapsing past the threshold.
+- **Smooth loss trajectory**: Should decline steadily (no conflict with collapse barrier now). Lower = smoother transitions in the similarity matrix.
+- **Val loss**: With less auxiliary loss interference, the separation loss should dominate more. Expect cleaner convergence.
+- **Seed sensitivity**: With orthogonal losses, variance across seeds should be lower than v16's 3.2 dB spread.
+- **Band cosine heatmap**: Should show gradual transitions between bands rather than sharp blocks of high/low similarity.

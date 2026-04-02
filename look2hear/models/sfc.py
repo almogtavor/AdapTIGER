@@ -204,14 +204,6 @@ class SFCEncoder(nn.Module):
         # With normalized inputs (RMSNorm), QK scores are bounded → no EMA needed.
         enc_bias, _ = build_position_bias(band_widths, n_freq, n_bands, n_heads)
         self.pos_bias = nn.Parameter(enc_bias)
-        prior_rows = torch.softmax(enc_bias[0, 0], dim=-1)
-        prior_rows = F.normalize(prior_rows, dim=-1, eps=1e-8)
-        prior_sim = prior_rows @ prior_rows.transpose(0, 1)
-        target_profile = [
-            torch.diagonal(prior_sim, offset=dist).mean() for dist in range(1, n_bands)
-        ]
-        self.register_buffer("smooth_target_profile", torch.stack(target_profile))
-
         # Auxiliary losses and metrics.
         self._sigreg_loss = None
         self._band_sigreg_loss = None
@@ -276,24 +268,29 @@ class SFCEncoder(nn.Module):
         return self.pos_bias_scale_start + (self.pos_bias_scale_end - self.pos_bias_scale_start) * progress
 
     def _band_collapse_barrier(self, sample_feats):
-        """Log-barrier on all pairwise cosine similarities (pushes toward 0)."""
+        """Hard penalty on off-diagonal cosine similarities exceeding 0.7."""
         z = F.normalize(sample_feats, dim=-1, eps=1e-8)
         gram = z @ z.transpose(0, 1)
         eye = torch.eye(self.n_bands, device=gram.device, dtype=torch.bool)
-        offdiag_sq = gram.masked_select(~eye).pow(2)
-        penalties = -torch.log((1.0 - offdiag_sq).clamp(min=1e-4))
-        return penalties.mean()
+        offdiag = gram.masked_select(~eye).abs()
+        excess = F.relu(offdiag - 0.7)
+        return excess.pow(2).mean()
 
     def _band_smoothness_loss(self, sample_feats):
-        """Match the band-to-band similarity decay implied by the positional prior."""
+        """Penalise sharp jumps between adjacent entries in each row of the
+        cosine-similarity matrix.  For row i the loss is
+        sum_j |cos(i,j-1) - 2*cos(i,j) + cos(i,j+1)|  (second-derivative).
+        Positions whose 3-column window touches the diagonal are excluded."""
         z = F.normalize(sample_feats, dim=-1, eps=1e-8)
         gram = z @ z.transpose(0, 1)
-        profile = torch.stack(
-            [torch.diagonal(gram, offset=dist).mean() for dist in range(1, self.n_bands)]
-        )
-        monotonic_violation = F.relu(profile[1:] - profile[:-1]).mean()
-        target = self.smooth_target_profile.to(device=sample_feats.device, dtype=sample_feats.dtype)
-        return F.mse_loss(profile, target) + monotonic_violation
+        K = self.n_bands
+        second_deriv = gram[:, :-2] - 2 * gram[:, 1:-1] + gram[:, 2:]
+        # second_deriv[i, j] uses gram columns j, j+1, j+2.
+        # Exclude where the diagonal (column i) falls in that window.
+        rows = torch.arange(K, device=gram.device).unsqueeze(1)      # (K, 1)
+        cols = torch.arange(K - 2, device=gram.device).unsqueeze(0)  # (1, K-2)
+        mask = (cols != rows) & (cols + 1 != rows) & (cols + 2 != rows)
+        return second_deriv[mask].abs().mean()
 
     def forward(self, spec_RI):
         """

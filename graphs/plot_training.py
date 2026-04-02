@@ -293,22 +293,22 @@ EXPERIMENTS = [
         "jobs": [215081],
     },
     {
-        "label": "AdapTIGER v17 all-pairs (seed=1337)",
+        "label": "AdapTIGER v18 (seed=1337)",
         "color": "#F59E0B",
         "marker": "P",
-        "jobs": [217189],
+        "jobs": [217568],
     },
     {
-        "label": "AdapTIGER v17 all-pairs (seed=1338)",
+        "label": "AdapTIGER v18 (seed=1338)",
         "color": "#D97706",
         "marker": "P",
-        "jobs": [217190],
+        "jobs": [217569],
     },
     {
-        "label": "AdapTIGER v17 all-pairs (seed=1339)",
+        "label": "AdapTIGER v18 (seed=1339)",
         "color": "#B45309",
         "marker": "P",
-        "jobs": [217191],
+        "jobs": [217570],
     },
     {
         "label": "Baseline (seed=1339)",
