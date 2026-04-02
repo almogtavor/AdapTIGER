@@ -235,3 +235,4 @@ tiger-paper/
 input_adaptive_SFC/
 attention_residual/
 LeWorldModel_paper/
+gated_attention/
