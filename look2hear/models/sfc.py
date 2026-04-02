@@ -84,6 +84,15 @@ class LightCrossAttention(nn.Module):
         k = self.k_proj(x_kv).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
         v = self.v_proj(x_kv).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
 
+        # G1 gate: input-dependent, computed from x_kv (not x_q which is
+        # the shared queries parameter and would make the gate static).
+        # Mean-pool over kv_len to get a per-head gate: (B, n_heads, 1, d_head).
+        if self.gated:
+            gate = torch.sigmoid(
+                self.gate_proj(x_kv).view(B, -1, self.n_heads, self.d_head)
+                    .transpose(1, 2).mean(dim=2, keepdim=True)
+            )
+
         if return_weights:
             # Manual attention to extract weights
             scores = torch.matmul(q, k.transpose(-2, -1)) / (self.d_head ** 0.5)
@@ -92,18 +101,12 @@ class LightCrossAttention(nn.Module):
             weights = torch.softmax(scores, dim=-1)
             out = torch.matmul(weights, v)
             if self.gated:
-                gate = torch.sigmoid(
-                    self.gate_proj(x_q).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
-                )
                 out = out * gate
             out = out.transpose(1, 2).contiguous().view(B, -1, self.d_model)
             return self.out_proj(out), weights
         else:
             out = F.scaled_dot_product_attention(q, k, v, attn_mask=pos_bias)
             if self.gated:
-                gate = torch.sigmoid(
-                    self.gate_proj(x_q).view(B, -1, self.n_heads, self.d_head).transpose(1, 2)
-                )
                 out = out * gate
             out = out.transpose(1, 2).contiguous().view(B, -1, self.d_model)
             return self.out_proj(out)
@@ -275,13 +278,13 @@ class SFCEncoder(nn.Module):
         return self.pos_bias_scale_start + (self.pos_bias_scale_end - self.pos_bias_scale_start) * progress
 
     def _band_collapse_barrier(self, sample_feats):
-        """Hard penalty on off-diagonal cosine similarities exceeding 0.7."""
+        """Log-barrier on all pairwise cosine similarities (pushes toward 0)."""
         z = F.normalize(sample_feats, dim=-1, eps=1e-8)
         gram = z @ z.transpose(0, 1)
         eye = torch.eye(self.n_bands, device=gram.device, dtype=torch.bool)
-        offdiag = gram.masked_select(~eye).abs()
-        excess = F.relu(offdiag - 0.7)
-        return excess.pow(2).mean()
+        offdiag_sq = gram.masked_select(~eye).pow(2)
+        penalties = -torch.log((1.0 - offdiag_sq).clamp(min=1e-4))
+        return penalties.mean()
 
     def _band_smoothness_loss(self, sample_feats):
         """Penalise sharp jumps between adjacent entries in each row of the

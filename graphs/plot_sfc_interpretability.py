@@ -68,9 +68,9 @@ V18_SEEDS = [
 
 # v19 seeds (current primary – SVD query init, d_inner=32, collapse_lambda=1.0)
 SFC_SEEDS = [
-    {"label": "v19-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-218970", "config": "tiger-sfc-v19-3s.yml"},
-    {"label": "v19-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-218971", "config": "tiger-sfc-v19-3s-seed1338.yml"},
-    {"label": "v19-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-218972", "config": "tiger-sfc-v19-3s-seed1339.yml"},
+    {"label": "v19-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-219188", "config": "tiger-sfc-v19-3s.yml"},
+    {"label": "v19-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-219189", "config": "tiger-sfc-v19-3s-seed1338.yml"},
+    {"label": "v19-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-219190", "config": "tiger-sfc-v19-3s-seed1339.yml"},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 

@@ -1346,9 +1346,14 @@ barrier is active from epoch 0 (previously off for the entire first epoch).
 
 | Job ID | Seed | Node | Partition | Config |
 |--------|------|------|-----------|--------|
-| 218970 | 1337 | TBD | killable | tiger-sfc-v19-3s.yml |
-| 218971 | 1338 | TBD | killable | tiger-sfc-v19-3s-seed1338.yml |
-| 218972 | 1339 | TBD | killable | tiger-sfc-v19-3s-seed1339.yml |
+| 219188 | 1337 | TBD | killable | tiger-sfc-v19-3s.yml |
+| 219189 | 1338 | TBD | killable | tiger-sfc-v19-3s-seed1338.yml |
+| 219190 | 1339 | TBD | killable | tiger-sfc-v19-3s-seed1339.yml |
+
+Note: jobs 218970-218972 cancelled (G1 gate bug: static gate from shared queries).
+Jobs 219173-219175 cancelled (v18-style hinge barrier still caused collapse).
+Jobs 219188-219190: reverted to v17 log-barrier `-log(1 - cos²)` which kept
+cosine_offdiag ~0.15-0.25 (vs 0.98 with v18 hinge loss).
 
 ### What to watch
 
