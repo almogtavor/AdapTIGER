@@ -1,0 +1,80 @@
+% AdapTIGER SFC Encoder/Decoder architecture diagram
+% Include in main paper with: \input{paper_figures/adaptiger_architecture}
+% Requires: \usepackage{tikz}
+%           \usetikzlibrary{positioning, arrows.meta, fit, backgrounds, calc}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.4cm and 0.8cm,
+    box/.style={draw, rounded corners=2pt, minimum width=2.2cm, minimum height=0.6cm,
+                font=\footnotesize, align=center, inner sep=3pt},
+    smallbox/.style={box, minimum width=1.6cm, minimum height=0.5cm, font=\scriptsize},
+    label/.style={font=\scriptsize, align=center},
+    arrow/.style={-{Stealth[length=4pt]}, thick},
+    dasharrow/.style={-{Stealth[length=3pt]}, dashed, gray},
+    group/.style={draw, dashed, rounded corners=4pt, inner sep=8pt, fill=#1, fill opacity=0.08, draw opacity=0.4},
+    >=Stealth,
+]
+
+% ===== SFC ENCODER =====
+\node[box, fill=orange!20] (conv) {Conv1d + GELU\\+ Conv1d + RMSNorm};
+\node[label, above=0.15cm of conv] (input_label) {$[\operatorname{Re}(\mathbf{X}) \,\|\, \operatorname{Im}(\mathbf{X})] \in \mathbb{R}^{2 \times F \times T}$};
+
+\node[box, fill=red!15, below=of conv] (xattn_enc) {\textbf{G1-Gated}\\Cross-Attention};
+\node[label, right=0.1cm of conv.east, anchor=west] (kv_label) {\color{gray}\scriptsize Key, Value};
+
+\node[smallbox, fill=gray!15, left=0.6cm of xattn_enc] (query_enc) {$\mathbf{Q} \in \mathbb{R}^{K \times d}$\\{\tiny SVD init}};
+\node[label, right=0.3cm of xattn_enc.east, anchor=west] (bias_enc) {\color{gray}$+ \mathbf{P}_\text{enc}$};
+
+\node[box, fill=green!15, below=of xattn_enc] (ffn_enc) {SwiGLU FFN\\+ Residual};
+
+\node[box, fill=blue!12, below=of ffn_enc] (proj_enc) {$\mathbf{W}_\text{out} \!\in\! \mathbb{R}^{N \times d}$\\{\scriptsize Linear projection}};
+
+\node[label, below=0.15cm of proj_enc] (enc_out) {$\mathbf{Z} \in \mathbb{R}^{K \times N \times T}$};
+
+% Encoder edges
+\draw[arrow] (conv) -- (xattn_enc);
+\draw[dasharrow] (query_enc) -- (xattn_enc);
+\draw[arrow] (xattn_enc) -- (ffn_enc);
+\draw[arrow] (ffn_enc) -- (proj_enc);
+
+% Encoder group
+\begin{scope}[on background layer]
+    \node[group=orange, fit=(input_label)(conv)(xattn_enc)(query_enc)(ffn_enc)(proj_enc)(enc_out)(bias_enc), label={[font=\small\bfseries]above:SFC Encoder $\mathcal{E}$}] (enc_group) {};
+\end{scope}
+
+% ===== SEPARATOR =====
+\node[box, fill=purple!10, right=1.8cm of xattn_enc, minimum height=1.8cm] (separator) {Separator\\{\scriptsize $B$ FFI Blocks}\\{\scriptsize (MSA + F$^3$A)}};
+\draw[arrow] (proj_enc.east) -- ++(0.3,0) |- (separator.west);
+
+% ===== SFC DECODER =====
+\node[box, fill=blue!12, right=1.8cm of separator] (proj_dec) {Linear ($N \!\to\! d$)\\+ RMSNorm};
+
+\node[box, fill=red!15, below=of proj_dec] (xattn_dec) {\textbf{G1-Gated}\\Cross-Attention};
+
+\node[smallbox, fill=gray!15, left=0.6cm of xattn_dec] (query_dec) {$\mathbf{Q}_\text{f} \in \mathbb{R}^{F \times d}$\\{\tiny SVD init}};
+\node[label, right=0.3cm of xattn_dec.east, anchor=west] (bias_dec) {\color{gray}$+ \mathbf{P}_\text{dec}$};
+
+\node[box, fill=green!15, below=of xattn_dec] (ffn_dec) {SwiGLU FFN\\+ Residual};
+
+\node[box, fill=orange!20, below=of ffn_dec] (mask) {Mask Projection\\{\scriptsize $d \!\to\! 4C$ + $\sigma$ gate}};
+
+\node[label, below=0.15cm of mask] (dec_out) {$\mathbf{M}_c \in \mathbb{R}^{F \times T}$\\{\tiny per source}};
+
+% Decoder edges
+\draw[arrow] (separator) -- (proj_dec);
+\draw[arrow] (proj_dec) -- (xattn_dec);
+\draw[dasharrow] (query_dec) -- (xattn_dec);
+\draw[arrow] (xattn_dec) -- (ffn_dec);
+\draw[arrow] (ffn_dec) -- (mask);
+
+% Decoder group
+\begin{scope}[on background layer]
+    \node[group=blue, fit=(proj_dec)(xattn_dec)(query_dec)(ffn_dec)(mask)(dec_out)(bias_dec), label={[font=\small\bfseries]above:SFC Decoder $\mathcal{D}$}] (dec_group) {};
+\end{scope}
+
+\end{tikzpicture}
+\caption{AdapTIGER architecture. The SFC encoder compresses $F\!=\!321$ frequency bins into $K\!=\!67$ bands via G1-gated cross-attention with SVD-initialized queries and a SwiGLU FFN. The separator processes band features with $B$ FFI blocks (unchanged from TIGER). The SFC decoder reconstructs per-frequency masks via symmetric cross-attention. Dashed arrows indicate learnable query parameters; solid arrows indicate the data flow.}
+\label{fig:architecture}
+\end{figure*}

@@ -74,6 +74,14 @@ SFC_SEEDS = [
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
+# Clean ablation (SVD init + G1 gate + collapse barrier only, no smooth/SIGReg/adaptivity)
+CLEAN_INFO = {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml"}
+CLEAN_SEEDS = [
+    {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml", "log_jobs": [219484]},
+    {"label": "clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-220347", "config": "tiger-sfc-clean-v2-seed1338.yml", "log_jobs": [220347]},
+]
+CLEAN_COLOR = "#7C3AED"
+
 # v10 experiment (completed, d_inner=48, single seed)
 V10_INFO = {"label": "v10-s1337", "ckpt_dir": "TIGER-SFC-v10-3s-206785", "config": "tiger-sfc-v10-3s.yml"}
 V10_COLOR = "#2196F3"
@@ -683,7 +691,8 @@ def compute_baseline_band_features(test_dir, n_samples=20):
 # Chart 3 – Band cosine similarity matrix: Baseline + current SFC seeds
 # ---------------------------------------------------------------------------
 
-def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
+def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path,
+                                   extra_datasets=None):
     """Chart 3: within-sample diversity vs dataset-average prototype similarity."""
     from itertools import combinations
 
@@ -708,6 +717,8 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path):
     datasets = [("Baseline", baseline_feats)]
     for seed_info, feats in zip(SFC_SEEDS, sfc_seed_feats):
         datasets.append((seed_info["label"], feats))
+    if extra_datasets:
+        datasets.extend(extra_datasets)
 
     n_panels = len(datasets)
     fig, axes = plt.subplots(2, n_panels, figsize=(6.5 * n_panels, 11.8))
@@ -855,6 +866,14 @@ def plot_chart4_val_loss_trajectory(output_path):
             ep, loss = parse_val_loss_from_log(logpath)
             if len(ep) > 0:
                 ax.plot(ep, -loss, color=color, linewidth=1.8, alpha=0.85, label=label)
+
+    # Clean ablation (collapse barrier only, no smooth/SIGReg/adaptivity)
+    clean_logpath = os.path.join(LOG_DIR, f"train.{resolve_job_id(CLEAN_INFO)}.log")
+    if os.path.isfile(clean_logpath):
+        ep, loss = parse_val_loss_from_log(clean_logpath)
+        if len(ep) > 0:
+            ax.plot(ep, -loss, color=CLEAN_COLOR, linewidth=1.8, alpha=0.85,
+                    linestyle="--", label=CLEAN_INFO["label"])
 
     ax.set_xlabel("Epoch", fontsize=12)
     ax.set_ylabel("Val SI-SDRi (higher = better)", fontsize=12)
@@ -1109,7 +1128,7 @@ def plot_chart6_per_head_bias(models, band_widths, epochs, output_path):
         if h == 0:
             ax.set_ylabel("Query index (band)", fontsize=10)
 
-    plt.colorbar(im, ax=axes.tolist(), shrink=0.8, pad=0.02, fraction=0.04,
+    plt.colorbar(im, ax=axes.tolist(), shrink=0.8, pad=0.04, fraction=0.03,
                  label="Softmax probability")
 
     epoch_str = ", ".join(f"{SFC_SEEDS[i]['label']}@ep{epochs[i]}" for i in range(len(epochs)))
@@ -1120,7 +1139,8 @@ def plot_chart6_per_head_bias(models, band_widths, epochs, output_path):
         f"({epoch_str})",
         fontsize=13, fontweight="bold", y=1.08,
     )
-    plt.tight_layout()
+    fig.subplots_adjust(right=0.92)
+    plt.tight_layout(rect=[0, 0, 0.93, 0.95])
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
     plt.savefig(pdf_path, bbox_inches="tight")
@@ -1265,7 +1285,7 @@ def main():
         os.path.join(OUTPUT_DIR, "sfc_input_adaptivity.png"),
     )
 
-    # Chart 3: Band cosine similarity (baseline + all current SFC seeds)
+    # Chart 3: Band cosine similarity (baseline + all current SFC seeds + clean)
     print("Computing band features for collapse analysis (20 samples each)...")
     sfc_seed_feats = []
     for i, model in enumerate(models):
@@ -1274,10 +1294,23 @@ def main():
     print("  baseline...")
     baseline_feats = compute_baseline_band_features(TEST_DIR, n_samples=20)
 
+    # Load clean AdapTIGER if checkpoint exists
+    extra_datasets = []
+    clean_ckpt_dir = resolve_checkpoint_dir(CLEAN_INFO)
+    clean_config = os.path.join(ROOT, "configs", CLEAN_INFO["config"])
+    for ckpt_name in ["best_model.pth", "last.ckpt"]:
+        if os.path.isfile(os.path.join(clean_ckpt_dir, ckpt_name)):
+            print(f"  {CLEAN_INFO['label']} ({ckpt_name})...")
+            clean_model, _, _ = load_model(clean_config, clean_ckpt_dir, ckpt_name)
+            clean_feats = compute_band_features(clean_model, TEST_DIR, n_samples=20)
+            extra_datasets.append((CLEAN_INFO["label"], clean_feats))
+            break
+
     print("Generating Chart 3: Band cosine similarity...")
     plot_chart3_cosine_similarity(
         baseline_feats, sfc_seed_feats,
         os.path.join(OUTPUT_DIR, "sfc_band_cosine_similarity.png"),
+        extra_datasets=extra_datasets,
     )
 
     # Chart 4: Val loss trajectory
@@ -1305,6 +1338,14 @@ def main():
     plot_chart7_attention_difference(
         models, TEST_DIR, epochs,
         os.path.join(OUTPUT_DIR, "sfc_attention_difference.png"),
+    )
+
+    # Regenerate paper figures
+    print("\nRegenerating paper figures...")
+    import subprocess
+    subprocess.run(
+        [sys.executable, os.path.join(ROOT, "paper_figures", "generate_paper_figures.py")],
+        cwd=ROOT,
     )
 
     print("Done!")

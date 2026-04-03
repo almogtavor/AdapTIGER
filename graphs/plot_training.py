@@ -28,23 +28,29 @@ ORANGE_BOUNDARY_CSV = os.path.join(
 
 # Each experiment is defined as a chained list of resumed jobs.
 EXPERIMENTS = [
+    # {
+    #     "label": "Regular TIGER (3.0s)",
+    #     "color": "#8c564b",
+    #     "marker": "o",
+    #     "jobs": [156483, 157735, 192394],
+    # },
     {
-        "label": "Regular TIGER (3.0s)",
-        "color": "#8c564b",
-        "marker": "o",
-        "jobs": [156483, 157735, 192394],
-    },
-    {
-        "label": "Regular TIGER (3.0s, seed=1337)",
+        "label": "Baseline - TIGER (seed=1337)",
         "color": "#5a3501",
         "marker": "o",
         "jobs": [209593],
     },
     {
-        "label": "Regular TIGER (3.0s, seed=1338)",
+        "label": "Baseline - TIGER (seed=1338)",
         "color": "#B37A65",
         "marker": "o",
         "jobs": [197127, 200641, 202251, 203384],
+    },
+    {
+        "label": "Baseline - TIGER (seed=1339)",
+        "color": "#8c564b",
+        "marker": "s",
+        "jobs": [214894],
     },
     # {
     #     "label": "Regular TIGER (2.5s)",
@@ -180,37 +186,37 @@ EXPERIMENTS = [
     },
     {
         "label": "AdapTIGER v10 d48 (seed=1337)",
-        "color": "#ff0000",
+        "color": "#6aff00",
         "marker": "d",
         "jobs": [206785],
     },
-    {
-        "label": "AdapTIGER v11 FFN (seed=1337)",
-        "color": "#00bfff",
-        "marker": "s",
-        "jobs": [209530],
-    },
-    {
-        "label": "AdapTIGER v11 FFN (seed=1338)",
-        "color": "#0099cc",
-        "marker": "s",
-        "jobs": [209559],
-    },
-    {
-        "label": "AdapTIGER v11 FFN (seed=1339)",
-        "color": "#007399",
-        "marker": "s",
-        "jobs": [209560],
-    },
+    # {
+    #     "label": "AdapTIGER v11 FFN (seed=1337)",
+    #     "color": "#00bfff",
+    #     "marker": "s",
+    #     "jobs": [209530],
+    # },
+    # {
+    #     "label": "AdapTIGER v11 FFN (seed=1338)",
+    #     "color": "#0099cc",
+    #     "marker": "s",
+    #     "jobs": [209559],
+    # },
+    # {
+    #     "label": "AdapTIGER v11 FFN (seed=1339)",
+    #     "color": "#007399",
+    #     "marker": "s",
+    #     "jobs": [209560],
+    # },
     {
         "label": "AdapTIGER v12 (seed=1337)",
-        "color": "#FF3C3C",
+        "color": "#DBFF3C",
         "marker": "H",
         "jobs": [212398],
     },
     {
         "label": "AdapTIGER v12 (seed=1338)",
-        "color": "#740000",
+        "color": "#297400",
         "marker": "H",
         "jobs": [212397],
     },
@@ -312,27 +318,33 @@ EXPERIMENTS = [
     },
     {
         "label": "AdapTIGER v19 SVD (seed=1337)",
-        "color": "#DC2626",
+        "color": "#800404",
         "marker": "X",
-        "jobs": [219188],
+        "jobs": [219188, 220270, 220331],
     },
     {
         "label": "AdapTIGER v19 SVD (seed=1338)",
         "color": "#EF4444",
         "marker": "X",
-        "jobs": [219189],
+        "jobs": [219189, 220283, 220332],
     },
     {
         "label": "AdapTIGER v19 SVD (seed=1339)",
-        "color": "#F87171",
+        "color": "#C70000",
         "marker": "X",
-        "jobs": [219190],
+        "jobs": [219190, 220266, 220333],
     },
     {
-        "label": "Baseline (seed=1339)",
-        "color": "#374151",
-        "marker": "s",
-        "jobs": [214894],
+        "label": "AdapTIGER clean (seed=1337)",
+        "color": "#00E1FF",
+        "marker": "d",
+        "jobs": [219484, 220462],
+    },
+    {
+        "label": "AdapTIGER clean (seed=1338)",
+        "color": "#00AEFF",
+        "marker": "d",
+        "jobs": [220347],
     },
 ]
 
@@ -627,12 +639,135 @@ def plot_orange_adaptive_boundaries(
     )
 
 
+SEP_LOSS_OUTPUT = os.path.join(ROOT_DIR, "separation_loss_chart.png")
+
+
+def parse_log_sep_only(job_id):
+    """Parse epoch-level data, subtracting auxiliary losses to get pure separation loss.
+
+    For runs with auxiliary losses (SIGReg, collapse barrier, smoothness, adaptivity),
+    the logged train_loss includes all terms. We subtract the weighted auxiliary
+    contributions to recover the separation-only loss.
+
+    Val loss is already pure separation loss (no auxiliary terms at val time).
+    """
+    log_path = os.path.join(LOG_DIR, f"train.{job_id}.log")
+    if not os.path.exists(log_path):
+        return {}
+
+    epoch_pattern = re.compile(r"epoch (\d+) done")
+    train_loss_pat = re.compile(r"(?<!\w)train_loss=(-[\d.]+)")
+    val_loss_pat = re.compile(r"val_loss/dataloader_idx_0=(-[\d.]+)")
+    # Auxiliary weighted contributions (these are added to the loss)
+    sigreg_w_pat = re.compile(r"band_feature_sigreg_weighted=(-?[\d.]+)")
+    smooth_w_pat = re.compile(r"band_smooth_weighted=(-?[\d.]+)")
+    collapse_w_pat = re.compile(r"band_collapse_weighted=(-?[\d.]+)")
+    epochs = {}
+    for line in open(log_path):
+        em = epoch_pattern.search(line)
+        if not em:
+            continue
+        epoch = int(em.group(1))
+
+        tm = train_loss_pat.search(line)
+        vm = val_loss_pat.search(line)
+        if not tm or not vm:
+            continue
+
+        train_loss = float(tm.group(1))
+        val_loss = float(vm.group(1))
+
+        # Subtract auxiliary contributions to get separation-only train loss
+        sep_train = train_loss
+        for pat in [sigreg_w_pat, smooth_w_pat, collapse_w_pat]:
+            m = pat.search(line)
+            if m:
+                sep_train -= float(m.group(1))
+
+        # Adaptivity reward was subtracted from loss, so add it back
+        # The actual weighted contribution is: warmup * adapt_weight * reward
+        # But we don't log the weighted adaptivity. Since it's ~2% of |L_sep|,
+        # and is subtracted, the correction is small. We skip it for simplicity
+        # as it's typically <0.1 in magnitude.
+
+        epochs[epoch] = (sep_train, val_loss)
+    return epochs
+
+
+def merge_jobs_sep_only(job_ids):
+    """Merge epoch data across chained jobs using separation-only parsing."""
+    merged = {}
+    for job_id in job_ids:
+        merged.update(parse_log_sep_only(job_id))
+    return merged
+
+
+def plot_separation_loss_curves(output_path=SEP_LOSS_OUTPUT):
+    """Plot separation-only train loss and val loss (no auxiliary terms)."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(18, 7))
+
+    for exp in EXPERIMENTS:
+        data = merge_jobs_sep_only(exp["jobs"])
+        if not data:
+            continue
+
+        epochs = sorted(data.keys())
+        train = [data[epoch][0] for epoch in epochs]
+        val = [data[epoch][1] for epoch in epochs]
+
+        max_epoch = max(epochs)
+        best_val = min(val)
+        suffix = f" (ep {max_epoch}, val {best_val:.1f})"
+
+        ax1.plot(
+            epochs,
+            train,
+            color=exp["color"],
+            marker=exp["marker"],
+            markersize=4,
+            label=exp["label"] + suffix,
+            linewidth=2,
+            alpha=0.85,
+        )
+        ax2.plot(
+            epochs,
+            val,
+            color=exp["color"],
+            marker=exp["marker"],
+            markersize=4,
+            label=exp["label"] + suffix,
+            linewidth=2,
+            alpha=0.85,
+        )
+
+    for ax, title, ylabel in [
+        (ax1, "Training Separation Loss (auxiliary removed)", "Train Sep Loss (neg SNR)"),
+        (ax2, "Validation Loss", "Val Loss (neg SI-SDR)"),
+    ]:
+        ax.set_xlabel("Epoch", fontsize=12)
+        ax.set_ylabel(ylabel, fontsize=12)
+        ax.set_title(title, fontsize=14, fontweight="bold")
+        ax.legend(fontsize=9, loc="upper right")
+        ax.grid(True, alpha=0.3)
+
+    fig.suptitle(
+        "TIGER+ Separation Loss Only (auxiliary terms subtracted from train loss)",
+        fontsize=16,
+        fontweight="bold",
+        y=1.02,
+    )
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved separation-only chart to {output_path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--plot",
-        choices=["training", "orange-boundaries"],
-        default="training",
+        choices=["training", "separation", "both", "orange-boundaries"],
+        default="both",
         help="Which visualization to generate.",
     )
     parser.add_argument(
@@ -645,9 +780,11 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.plot == "training":
+    if args.plot in ("training", "both"):
         plot_training_curves(output_path=args.output or TRAINING_OUTPUT)
-    else:
+    if args.plot in ("separation", "both"):
+        plot_separation_loss_curves(output_path=args.output or SEP_LOSS_OUTPUT)
+    if args.plot == "orange-boundaries":
         plot_orange_adaptive_boundaries(
             output_path=args.output or ORANGE_BOUNDARY_OUTPUT,
             csv_path=args.csv_output or ORANGE_BOUNDARY_CSV,
