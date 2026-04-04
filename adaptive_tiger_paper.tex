@@ -23,25 +23,25 @@
 \title{AdapTIGER: Input-Adaptive Spectral Compression with Anti-Collapse Regularization for Lightweight Speech Separation}
 
 
-\author{\IEEEauthorblockN{Almog Tavor}
-\IEEEauthorblockA{\textit{Blavatnik School of Computer Science} \\
-\textit{Tel Aviv University}\\
-% City, Country \\
-almogt@mail.tau.ac.il\\
-323084962}
-\and
-\IEEEauthorblockN{Itay Ebenspanger}
+\author{\IEEEauthorblockN{Itay Ebenspanger}
 \IEEEauthorblockA{\textit{Blavatnik School of Computer Science} \\
 \textit{Tel Aviv University}\\
 % City, Country \\
 ebenspanger@mail.tau.ac.il\\
-323084962}
+322532698}
 \and
 \IEEEauthorblockN{Maya Aharon}
 \IEEEauthorblockA{\textit{Blavatnik School of Computer Science} \\
 \textit{Tel Aviv University}\\
 % City, Country \\
 mayaaharon1@mail.tau.ac.il\\
+324126630}
+ֿ\and
+\IEEEauthorblockN{Almog Tavor}
+\IEEEauthorblockA{\textit{Blavatnik School of Computer Science} \\
+\textit{Tel Aviv University}\\
+% City, Country \\
+almogt@mail.tau.ac.il\\
 323084962}
 }
 \maketitle
@@ -193,19 +193,19 @@ We compute the truncated SVD $\mathbf{P} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{
     \mathbf{Q}^{\mathcal{E}}_\text{init} = \alpha\,\mathbf{U}_{:,\,1{:}d}
     \label{eq:svd_init}
 \end{equation}
-where $\mathbf{U}_{:,\,1{:}d} \in \mathbb{R}^{K \times d}$ contains the top-$d$ left singular vectors and $\alpha$ is a scalar chosen so that $\text{std}(\mathbf{Q}^{\mathcal{E}}_\text{init}) \approx 0.02$, matching standard initialization magnitude.
+where $\mathbf{U}_{:,\,1{:}d} \in \mathbb{R}^{K \times d}$ contains the top-$d$ left singular vectors and $\alpha$ is a scalar chosen so that $\text{std}(\mathbf{Q}^{\mathcal{E}}_\text{init}) \approx 0.02$, matching standard initialization magnitude (empirically $\alpha=0.164$).
 
-We use directions only ($\mathbf{U}$) without singular-value scaling ($\boldsymbol{\Sigma}$): the singular values would compress the effective dimensionality of the queries, since the top few components dominate the spectrum of $\mathbf{B}$. Pure directions give each band a maximally distinguishable embedding of similar magnitude, while the subsequent $\mathbf{W}_Q$ projection learns optimal magnitudes during training.
+We use only singular directions ($\mathbf{U}$), without singular-value scaling ($\boldsymbol{\Sigma}$), because $\boldsymbol{\Sigma}$ overweights dominant modes and suppresses weaker ones, reducing effective query diversity.
 
-The decoder frequency query embeddings $\mathbf{Q}^{\mathcal{D}} \in \mathbb{R}^{F \times d}$ are initialized analogously from the transposed bias $\mathbf{B}^\top \in \mathbb{R}^{F \times K}$.
+The decoder frequency query embeddings $\mathbf{Q}^{\mathcal{D}} \in \mathbb{R}^{F \times d}$ are initialized analogously from the transposed bias $\mathbf{P}^\top \in \mathbb{R}^{F \times K}$.
 
 \subsection{SFC Decoder: Bands to Frequency Bins}
 
-Symmetrically, following the SFC decoder design~\cite{saijo2026sfc}, the 67 per-band mask modules (PReLU + Conv1d) are replaced with a single cross-attention decoder with G1 gating, also followed by a SwiGLU FFN with residual.
+Symmetrically, following the SFC decoder design~\cite{saijo2026sfc}, TIGER's 67 per-band mask modules (PReLU + Conv1d) are replaced with a single cross-attention decoder with G1 gating, also followed by a SwiGLU FFN with residual.
 The separator output $\mathbf{S} \in \mathbb{R}^{K \times N \times T}$ is projected to the inner dimension $d$ and normalized via RMSNorm to obtain $\mathbf{S}' \in \mathbb{R}^{K \times d \times T}$.
-$F=321$ learnable \emph{frequency query embeddings} $\mathbf{Q}^{\mathcal{D}} \in \mathbb{R}^{F \times d}$ attend to the $K=67$ band keys, with a transposed positional bias $\mathbf{P}_\text{dec} = \mathbf{P}_\text{enc}^\top \in \mathbb{R}^{F \times K}$:
+$F=321$ learnable \emph{frequency query embeddings} $\mathbf{Q}^{\mathcal{D}} \in \mathbb{R}^{F \times d}$ attend to the $K=67$ band keys, with a transposed positional bias $\mathbf{P}_\text{decode} = \mathbf{P}^\top \in \mathbb{R}^{F \times K}$:
 \begin{align}
-    \hat{\mathbf{M}} &= \text{GatedCrossAttn}(\mathbf{Q}^{\mathcal{D}}, \mathbf{S}', \mathbf{S}'; \mathbf{P}_\text{dec}) \in \mathbb{R}^{F \times d} \label{eq:dec_attn} \\
+    \hat{\mathbf{M}} &= \text{GatedCrossAttn}(\mathbf{Q}^{\mathcal{D}}, \mathbf{S}', \mathbf{S}'; \mathbf{P}_\text{decode}) \in \mathbb{R}^{F \times d} \label{eq:dec_attn} \\
     \mathbf{M} &= \text{FFN}_\text{SwiGLU}(\hat{\mathbf{M}}) + \hat{\mathbf{M}} \label{eq:dec_ffn}
 \end{align}
 The output is projected to $4C$ channels (magnitude and gate for real and imaginary parts, for $C=2$ sources) and combined via sigmoid gating, following TIGER's original mask design.
@@ -216,16 +216,12 @@ The output is projected to $4C$ channels (magnitude and gate for real and imagin
 % \caption{Frequency-to-band routing (row-normalized). \textbf{Left:} Baseline TIGER assigns each band a fixed, non-overlapping set of bins. \textbf{Center:} AdapTIGER-clean learns soft attention that follows the diagonal but spreads beyond band boundaries. \textbf{Right:} AdapTIGER-reg develops additional off-diagonal attention---notably, bands in the 625--850\,Hz region attend not only to their own bins but also to the low-frequency F0 region (bins 0--10, 0--250\,Hz), suggesting the regularized model learns to exploit the harmonic relationship between a speaker's fundamental frequency and upper partials.}
 % \label{fig:fixed_vs_adaptive}
 % \end{figure}
-
-\almg{fix}
-Figure~\ref{fig:fixed_vs_adaptive} illustrates the key difference: baseline TIGER uses hard binary band assignments, while both AdapTIGER variants learn soft, input-dependent attention patterns that can capture non-local spectral dependencies inaccessible to fixed band-split processing.
-
+    
 \subsection{Split Adaptivity and Diversity Regularization}
 
 \subsubsection{The Collapse Problem}
-Adaptivity can be seen as "for head $h$, band $k$, freq bin $f$, how much does this attention value vary across different mixtures?". The SFC encoder's adaptivity depends on the attention pattern $\mathbf{A} \in \mathbb{R}^{K \times F}$ varying across inputs. If different inputs produce similar attention weights, the model reduces to a fixed linear projection---no input adaptation occurs. We observe this collapse empirically: without intervention, the standard deviation of time-averaged attention weights across test inputs is $< 10^{-4}$ (Section~\ref{sec:analysis}).
-
-A naive application of anti-collapse regularization to individual time frames within a single input (as in earlier versions of our system) is insufficient: different time frames naturally have different spectral content, so intra-sample temporal diversity is trivially satisfied. The actual goals are (i) \emph{inter-sample} attention diversity and (ii) \emph{intra-sample} band-feature diversity.
+Adaptivity can be seen as "for head $h$, band $k$, freq bin $f$, how much does this attention value vary across different mixtures?". The SFC encoder's adaptivity depends on the attention pattern $\mathbf{A} \in \mathbb{R}^{K \times F}$ varying across inputs. If different inputs yield similar attention weights, the model reduces to a fixed linear projection, with no input adaptation. We observe this collapse empirically: without any intervention, the standard deviation of time-averaged attention across test inputs approaches 0. % (Section~\ref{sec:analysis})
+A naive regularization to individual time frames within a single input is insufficient, as different time frames naturally have different spectral content, so within-sample temporal diversity is trivial. The actual goals are (i) \emph{between samples} attention diversity and (ii) \emph{within-sample} band-feature diversity.
 
 \subsubsection{Cross-Input Adaptivity Reward}
 At each training step, the encoder computes attention weights $\mathbf{A} \in \mathbb{R}^{T \times H \times K \times F}$ and averages over time to produce a per-sample attention signature $\bar{\mathbf{a}} \in \mathbb{R}^{HKF}$. We maintain a short FIFO buffer $\mathcal{B}$ of recent detached signatures and define a weak cross-input adaptivity reward
@@ -310,8 +306,30 @@ AdapTIGER-reg      & 696K  & $-$11.52 & $-$10.05 & 20.4/67 & 0.08 \\
 \end{tabular}
 \end{table}
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{paper_figures/clean_vs_reg/all_jobs_chart.pdf}
+\caption{Training and validation loss (neg SI-SDR) across all models and three 
+random seeds. Legend entries show the final epoch and loss value at early stopping.}
+\label{fig:convergence}
+\end{figure}
+
 \subsection{Analysis}
 \label{sec:analysis}
+
+\subsubsection{Training stability across seeds}
+Figure~\ref{fig:convergence} shows training and validation loss curves for all
+three models across three seeds.
+AdapTIGER-clean exhibits severe seed sensitivity: one run collapses at epoch~6
+(val SI-SDR $-$6.6\,dB) while another reaches $-$13.3\,dB---a gap of
+${\sim}$6.7\,dB from identical configurations.
+This directly motivates our SVD query initialization (Section~\ref{sec:svd_init}),
+which eliminates this instability.
+In contrast, AdapTIGER-reg converges consistently across all three seeds
+(val SI-SDR $-12.7$ to $-12.9$\,dB), indicating that the regularization suite
+stabilizes training dynamics in addition to improving representation diversity.
+Baseline seed=1338 had not fully converged by epoch~75, 
+reflecting the limits of our compute budget.
 
 \subsubsection{Representation collapse without regularization}
 We measure input adaptivity as the standard deviation of attention weights across 20 held-out test mixtures, averaged over the top-10 most variable sub-bands (\emph{adapt\_top10}). Without any anti-collapse regularization, the SFC encoder consistently shows adapt\_top10 $< 3 \times 10^{-5}$, indicating that the attention pattern is effectively static regardless of input. The positional bias dominates the content-dependent QK scores.

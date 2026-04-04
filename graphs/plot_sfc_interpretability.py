@@ -68,16 +68,16 @@ V18_SEEDS = [
 
 # v19 seeds (current primary – SVD query init, d_inner=32, collapse_lambda=1.0)
 SFC_SEEDS = [
-    {"label": "v19-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-219188", "config": "tiger-sfc-v19-3s.yml"},
-    {"label": "v19-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-219189", "config": "tiger-sfc-v19-3s-seed1338.yml"},
-    {"label": "v19-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-219190", "config": "tiger-sfc-v19-3s-seed1339.yml"},
+    {"label": "v19-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-219188", "config": "tiger-sfc-v19-3s.yml", "log_jobs": [219188, 220270, 220331, 225266]},
+    {"label": "v19-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-219189", "config": "tiger-sfc-v19-3s-seed1338.yml", "log_jobs": [219189, 220283, 220332, 225267]},
+    {"label": "v19-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-219190", "config": "tiger-sfc-v19-3s-seed1339.yml", "log_jobs": [219190, 220266, 220333, 225268]},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
 # Clean ablation (SVD init + G1 gate + collapse barrier only, no smooth/SIGReg/adaptivity)
 CLEAN_INFO = {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml"}
 CLEAN_SEEDS = [
-    {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml", "log_jobs": [219484]},
+    {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml", "log_jobs": [219484, 220462]},
     {"label": "clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-221252", "config": "tiger-sfc-clean-v2-seed1338.yml", "log_jobs": [221252]},
     {"label": "clean-s1339", "ckpt_dir": "AdapTIGER-clean-v2-225108", "config": "tiger-sfc-clean-v2-seed1339.yml", "log_jobs": [225108]},
 ]
@@ -813,8 +813,23 @@ def parse_val_loss_from_log(log_path):
     return np.array(epochs), np.array(losses)
 
 
+def parse_val_loss_from_jobs(log_dir, job_ids):
+    """Merge val loss data across chained SLURM jobs."""
+    merged = {}
+    for job_id in job_ids:
+        log_path = os.path.join(log_dir, f"train.{job_id}.log")
+        if os.path.isfile(log_path):
+            ep, loss = parse_val_loss_from_log(log_path)
+            for e, l in zip(ep, loss):
+                merged[int(e)] = l
+    if not merged:
+        return np.array([]), np.array([])
+    epochs = sorted(merged.keys())
+    return np.array(epochs), np.array([merged[e] for e in epochs])
+
+
 def plot_chart4_val_loss_trajectory(output_path):
-    """Chart 4: val loss over epochs for baseline, v9 seeds, v10, current SFC seeds."""
+    """Chart 4: val loss over epochs for baseline, AdapTIGER-reg, AdapTIGER-clean."""
     LOG_DIR = os.path.join(ROOT, "logs")
 
     fig, axes = plt.subplots(1, 2, figsize=(18, 7))
@@ -824,37 +839,23 @@ def plot_chart4_val_loss_trajectory(output_path):
 
     # Baseline-3s
     bl_ep, bl_loss = parse_val_loss_from_log(os.path.join(LOG_DIR, "train.197127.log"))
-    ax.plot(bl_ep, -bl_loss, "k-", linewidth=2.5, label="Baseline-3s (821K)", alpha=0.9)
+    ax.plot(bl_ep, -bl_loss, "k-", linewidth=2.5, label="Baseline (821K)", alpha=0.9)
 
-    # v9 seeds (thin, for reference)
-    v9_jobs = [("v9-s1337", "train.205626.log"), ("v9-s1338", "train.205628.log"),
-               ("v9-s1339", "train.205696.log")]
-    v9_colors = ["#FF8DCE", "#B30E6A", "#500190"]
-    for (label, logf), color in zip(v9_jobs, v9_colors):
-        ep, loss = parse_val_loss_from_log(os.path.join(LOG_DIR, logf))
-        ax.plot(ep, -loss, color=color, linewidth=0.8, alpha=0.35, label=label)
-
-    # v10
-    v10_ep, v10_loss = parse_val_loss_from_log(os.path.join(LOG_DIR, "train.206785.log"))
-    ax.plot(v10_ep, -v10_loss, color=V10_COLOR, linewidth=1.5, label="v10-s1337 (d=48)",
-            linestyle="--", alpha=0.7)
-
-    # Current SFC seeds (prominent)
-    sfc_jobs = [(seed["label"], f"train.{resolve_job_id(seed)}.log") for seed in SFC_SEEDS]
-    for (label, logf), color in zip(sfc_jobs, SEED_COLORS):
-        logpath = os.path.join(LOG_DIR, logf)
-        if os.path.isfile(logpath):
-            ep, loss = parse_val_loss_from_log(logpath)
-            if len(ep) > 0:
-                ax.plot(ep, -loss, color=color, linewidth=1.8, alpha=0.85, label=label)
-
-    # Clean ablation (collapse barrier only, no smooth/SIGReg/adaptivity)
-    clean_logpath = os.path.join(LOG_DIR, f"train.{resolve_job_id(CLEAN_INFO)}.log")
-    if os.path.isfile(clean_logpath):
-        ep, loss = parse_val_loss_from_log(clean_logpath)
+    # AdapTIGER-reg seeds — merge logs across chained jobs
+    for seed, color in zip(SFC_SEEDS, SEED_COLORS):
+        job_ids = seed.get("log_jobs", [resolve_job_id(seed)])
+        ep, loss = parse_val_loss_from_jobs(LOG_DIR, job_ids)
         if len(ep) > 0:
-            ax.plot(ep, -loss, color=CLEAN_COLOR, linewidth=1.8, alpha=0.85,
-                    linestyle="--", label=CLEAN_INFO["label"])
+            ax.plot(ep, -loss, color=color, linewidth=1.8, alpha=0.85, label=seed["label"])
+
+    # AdapTIGER-clean seeds — merge logs across chained jobs
+    clean_colors = ["#7C3AED", "#9F5AFF", "#B97CFF"]
+    for clean_seed, color in zip(CLEAN_SEEDS, clean_colors):
+        job_ids = clean_seed.get("log_jobs", [resolve_job_id(clean_seed)])
+        ep, loss = parse_val_loss_from_jobs(LOG_DIR, job_ids)
+        if len(ep) > 0:
+            ax.plot(ep, -loss, color=color, linewidth=1.8, alpha=0.85,
+                    linestyle="--", label=clean_seed["label"])
 
     ax.set_xlabel("Epoch", fontsize=12)
     ax.set_ylabel("Val SI-SDRi (higher = better)", fontsize=12)
@@ -866,38 +867,13 @@ def plot_chart4_val_loss_trajectory(output_path):
     # --- Right: Epoch-matched gap to baseline ---
     ax = axes[1]
 
-    # v9 mean
-    max_ep_v9 = min(len(bl_ep), min(len(parse_val_loss_from_log(os.path.join(LOG_DIR, l))[0])
-                                     for _, l in v9_jobs))
-    v9_all = []
-    for _, logf in v9_jobs:
-        ep, loss = parse_val_loss_from_log(os.path.join(LOG_DIR, logf))
-        v9_all.append(loss[:max_ep_v9])
-    v9_mean = np.mean(v9_all, axis=0)
-    v9_std = np.std(v9_all, axis=0)
-    bl_matched_v9 = bl_loss[:max_ep_v9]
-    gap_v9 = v9_mean - bl_matched_v9
-    ep_range_v9 = bl_ep[:max_ep_v9]
-
-    ax.plot(ep_range_v9, gap_v9, color="#B30E6A", linewidth=1.5, alpha=0.5,
-            label="v9 mean gap")
-    ax.fill_between(ep_range_v9, gap_v9 - v9_std, gap_v9 + v9_std,
-                    color="#B30E6A", alpha=0.08)
-
-    # v10 gap
-    v10_matched_len = min(len(v10_ep), len(bl_ep))
-    v10_gap = v10_loss[:v10_matched_len] - bl_loss[:v10_matched_len]
-    ax.plot(bl_ep[:v10_matched_len], v10_gap, color=V10_COLOR, linewidth=1.5,
-            linestyle="--", alpha=0.6, label="v10 gap")
-
-    # Current SFC mean gap
+    # AdapTIGER-reg mean gap
     sfc_all_losses = []
-    for _, logf in sfc_jobs:
-        logpath = os.path.join(LOG_DIR, logf)
-        if os.path.isfile(logpath):
-            ep, loss = parse_val_loss_from_log(logpath)
-            if len(ep) > 0:
-                sfc_all_losses.append((ep, loss))
+    for seed in SFC_SEEDS:
+        job_ids = seed.get("log_jobs", [resolve_job_id(seed)])
+        ep, loss = parse_val_loss_from_jobs(LOG_DIR, job_ids)
+        if len(ep) > 0:
+            sfc_all_losses.append((ep, loss))
     if sfc_all_losses:
         max_ep_sfc = min(len(bl_ep), min(len(ep) for ep, _ in sfc_all_losses))
         sfc_losses = np.array([loss[:max_ep_sfc] for _, loss in sfc_all_losses])
@@ -908,9 +884,30 @@ def plot_chart4_val_loss_trajectory(output_path):
         ep_range_sfc = bl_ep[:max_ep_sfc]
 
         ax.plot(ep_range_sfc, gap_sfc, color=SFC_PRIMARY_COLOR, linewidth=2.5,
-                label="current SFC mean gap", alpha=0.9)
+                label="AdapTIGER-reg mean gap", alpha=0.9)
         ax.fill_between(ep_range_sfc, gap_sfc - sfc_std, gap_sfc + sfc_std,
                         color=SFC_PRIMARY_COLOR, alpha=0.15)
+
+    # AdapTIGER-clean mean gap
+    clean_all_losses = []
+    for clean_seed in CLEAN_SEEDS:
+        job_ids = clean_seed.get("log_jobs", [resolve_job_id(clean_seed)])
+        ep, loss = parse_val_loss_from_jobs(LOG_DIR, job_ids)
+        if len(ep) > 0:
+            clean_all_losses.append((ep, loss))
+    if clean_all_losses:
+        max_ep_clean = min(len(bl_ep), min(len(ep) for ep, _ in clean_all_losses))
+        clean_losses = np.array([loss[:max_ep_clean] for _, loss in clean_all_losses])
+        clean_mean = np.mean(clean_losses, axis=0)
+        clean_std = np.std(clean_losses, axis=0)
+        bl_matched_clean = bl_loss[:max_ep_clean]
+        gap_clean = clean_mean - bl_matched_clean
+        ep_range_clean = bl_ep[:max_ep_clean]
+
+        ax.plot(ep_range_clean, gap_clean, color=CLEAN_COLOR, linewidth=2.5,
+                label="AdapTIGER-clean mean gap", linestyle="--", alpha=0.9)
+        ax.fill_between(ep_range_clean, gap_clean - clean_std, gap_clean + clean_std,
+                        color=CLEAN_COLOR, alpha=0.15)
 
     ax.axhline(0, color="black", linewidth=0.5, linestyle="-")
     ax.set_xlabel("Epoch", fontsize=12)
@@ -920,7 +917,7 @@ def plot_chart4_val_loss_trajectory(output_path):
     ax.legend(fontsize=9)
     ax.grid(True, alpha=0.3)
 
-    fig.suptitle("Training Dynamics: SFC vs Baseline",
+    fig.suptitle("Training Dynamics: AdapTIGER vs Baseline",
                  fontsize=15, fontweight="bold", y=1.02)
     plt.tight_layout()
     plt.savefig(output_path, dpi=150, bbox_inches="tight")

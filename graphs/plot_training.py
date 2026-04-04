@@ -12,6 +12,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from PIL import Image
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(ROOT_DIR)
@@ -317,43 +318,43 @@ EXPERIMENTS = [
     #     "jobs": [217570],
     # },
     {
-        "label": "AdapTIGER v19 SVD (seed=1337)",
+        "label": "AdapTIGER-reg (seed=1337)",
         "color": "#800404",
         "marker": "X",
-        "jobs": [219188, 220270, 220331],
+        "jobs": [219188, 220270, 220331, 225266],
     },
     {
-        "label": "AdapTIGER v19 SVD (seed=1338)",
+        "label": "AdapTIGER-reg (seed=1338)",
         "color": "#EF4444",
         "marker": "X",
-        "jobs": [219189, 220283, 220332],
+        "jobs": [219189, 220283, 220332, 225267],
     },
     {
-        "label": "AdapTIGER v19 SVD (seed=1339)",
+        "label": "AdapTIGER-reg (seed=1339)",
         "color": "#C70000",
         "marker": "X",
-        "jobs": [219190, 220266, 220333],
+        "jobs": [219190, 220266, 220333, 225268],
     },
     {
-        "label": "AdapTIGER clean (seed=1337)",
+        "label": "AdapTIGER-clean (seed=1337)",
         "color": "#00E1FF",
         "marker": "d",
         "jobs": [219484, 220462],
     },
     {
-        "label": "AdapTIGER clean (seed=1338)",
+        "label": "AdapTIGER-clean (seed=1338)",
         "color": "#00AEFF",
         "marker": "d",
-        "jobs": [221252],
+        "jobs": [221252, 221252],
     },
+    # {
+    #     "label": "AdapTIGER clean previous(seed=1338)",
+    #     "color": "#3D5E6E",
+    #     "marker": "d",
+    #     "jobs": [220347],
+    # },
     {
-        "label": "AdapTIGER clean previous(seed=1338)",
-        "color": "#3D5E6E",
-        "marker": "d",
-        "jobs": [220347],
-    },
-    {
-        "label": "AdapTIGER clean (seed=1339)",
+        "label": "AdapTIGER-clean (seed=1339)",
         "color": "#007AFF",
         "marker": "d",
         "jobs": [225108],
@@ -436,22 +437,20 @@ def plot_training_curves(output_path=TRAINING_OUTPUT):
         (ax1, "Training Loss", "Train Loss (neg SI-SDR)"),
         (ax2, "Validation Loss", "Val Loss (neg SI-SDR)"),
     ]:
-        ax.set_xlabel("Epoch", fontsize=12)
-        ax.set_ylabel(ylabel, fontsize=12)
-        ax.set_title(title, fontsize=14, fontweight="bold")
-        ax.legend(fontsize=9, loc="upper right")
+        ax.set_xlabel("Epoch", fontsize=16)
+        ax.set_ylabel(ylabel, fontsize=16)
+        ax.set_title(title, fontsize=17, fontweight="bold")
+        ax.legend(fontsize=14, loc="upper right")
+        ax.tick_params(axis='both', labelsize=13)
         ax.grid(True, alpha=0.3)
-
-    fig.suptitle(
-        "TIGER+ Training: All Experiments Comparison",
-        fontsize=16,
-        fontweight="bold",
-        y=1.02,
-    )
     plt.tight_layout()
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    img = Image.open(output_path).convert("RGB")
+    img.save(pdf_path, "PDF", resolution=150)
     print(f"Saved to {output_path}")
+    print(f"Saved to {pdf_path}")
 
 
 def _strip_lightning_prefix(state_dict):
@@ -760,10 +759,10 @@ def plot_separation_loss_curves(output_path=SEP_LOSS_OUTPUT):
         (ax1, "Training Separation Loss (auxiliary removed)", "Train Sep Loss (neg SNR)"),
         (ax2, "Validation Loss", "Val Loss (neg SI-SDR)"),
     ]:
-        ax.set_xlabel("Epoch", fontsize=12)
-        ax.set_ylabel(ylabel, fontsize=12)
-        ax.set_title(title, fontsize=14, fontweight="bold")
-        ax.legend(fontsize=9, loc="upper right")
+        ax.set_xlabel("Epoch", fontsize=16)
+        ax.set_ylabel(ylabel, fontsize=16)
+        ax.set_title(title, fontsize=18, fontweight="bold")
+        ax.legend(fontsize=12, loc="upper right")
         ax.grid(True, alpha=0.3)
 
     fig.suptitle(
@@ -775,7 +774,11 @@ def plot_separation_loss_curves(output_path=SEP_LOSS_OUTPUT):
     plt.tight_layout()
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    img = Image.open(output_path).convert("RGB")
+    img.save(pdf_path, "PDF", resolution=150)
     print(f"Saved separation-only chart to {output_path}")
+    print(f"Saved to {pdf_path}")
 
 
 def main():
