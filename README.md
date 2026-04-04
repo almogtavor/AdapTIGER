@@ -18,6 +18,41 @@ TIGER achieves competitive speech separation with only 822K parameters using han
 - **Enables input-adaptive spectral grouping** — attention weights vary per input, allowing the model to dynamically adjust how frequency bins are grouped into bands
 - **Discovers harmonic structure** — mid-frequency bands learn to adaptively attend to the fundamental frequency (F0) region based on speaker content
 
+## What's Changed vs [Original TIGER](https://github.com/JusperLee/TIGER)
+
+### New files (our contribution)
+| File | Description |
+|------|-------------|
+| `look2hear/models/sfc.py` | SFC encoder/decoder — cross-attention replacing fixed band-split modules |
+| `look2hear/models/sigreg.py` | SIGReg anti-collapse regularizer |
+| `graphs/plot_sfc_interpretability.py` | SFC attention analysis and visualization |
+| `analysis_outputs/sfc_interpretability/` | Generated attention heatmaps, adaptivity plots |
+| `paper_figures/` | Publication-ready figures |
+| `results/table_test.csv`, `results/table_validation.csv` | Aggregated experiment results |
+| `train-student.slurm` | SLURM script for studentkillable partition |
+| `run_eval_after_train.py` | Helper called by `audio_train.py` for post-training eval |
+| `configs/tiger-sfc-*.yml` | All SFC experiment configs |
+
+### Modified files
+| File | What changed |
+|------|-------------|
+| `look2hear/models/tiger.py` | Added `use_sfc` flag — when enabled, replaces 67 per-band encoder/decoder modules with SFC |
+| `look2hear/system/audio_litmodule.py` | Added SFC regularization loss forwarding, W&B logging of SFC metrics |
+| `look2hear/metrics/wrapper.py` | Extended with additional evaluation metrics |
+| `audio_train.py` | Added auto-resubmit on SLURM wall-time, gradient checkpointing, post-training eval |
+| `audio_test.py` | Added efficiency benchmarking (MACs, inference time, memory), CSV result logging |
+| `train.slurm` | Adapted for our cluster (8 GPUs, local /tmp venv fallback, NCCL P2P disabled) |
+| `eval.slurm` | Evaluation SLURM script |
+| `configs/tiger-baseline-3s.yml` | Baseline config tuned for our setup (3s segments, 100 epochs) |
+
+### Unchanged from original TIGER
+- `look2hear/models/tiger.py` — core separator architecture (FFI blocks, F3A, MSA modules) is untouched
+- `look2hear/losses/` — PIT wrapper and loss functions (neg SI-SDR, neg SNR)
+- `look2hear/datas/` — EchoSet and Libri2Mix data modules
+- `inference_speech.py`, `inference_dnr.py` — inference scripts
+- `download_echoset.py` — dataset download
+- `assets/` — original TIGER figures and logo
+
 ## Key Contributions
 
 1. **SFC Encoder/Decoder**: Replaces 134 fixed per-band modules with a single cross-attention mechanism. Learnable band queries (K=67) attend to frequency bins (F=321), producing soft, input-dependent spectral groupings.
