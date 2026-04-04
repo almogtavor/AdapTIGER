@@ -224,19 +224,17 @@ Adaptivity can be seen as "for head $h$, band $k$, freq bin $f$, how much does t
 A naive regularization to individual time frames within a single input is insufficient, as different time frames naturally have different spectral content, so within-sample temporal diversity is trivial. The actual goals are (i) \emph{between samples} attention diversity and (ii) \emph{within-sample} band-feature diversity.
 
 \subsubsection{Cross-Input Adaptivity Reward}
-At each training step, the encoder computes attention weights $\mathbf{A} \in \mathbb{R}^{T \times H \times K \times F}$ and averages over time to produce a per-sample attention signature $\bar{\mathbf{a}} \in \mathbb{R}^{HKF}$. We maintain a short FIFO buffer $\mathcal{B}$ of recent detached signatures and define a weak cross-input adaptivity reward
+At each training step, the encoder computes attention weights $\mathbf{A} \in \mathbb{R}^{T \times H \times K \times F}$ and averages over time to produce a per-sample attention signature $\bar{\mathbf{a}} \in \mathbb{R}^{HKF}$. We maintain a short FIFO buffer $\mathcal{B}$ of recent signatures and define a weak cross-input adaptivity reward
 \begin{equation}
     r_{\text{adapt}} = \frac{\|\bar{\mathbf{a}}_t - \operatorname{mean}(\mathcal{B})\|_2}{\sqrt{HKF}},
     \label{eq:buffer}
 \end{equation}
-which encourages the current input to differ from recent training history without forcing the attention signatures themselves to match a Gaussian target.
-This term is intentionally weak: it is not meant to maximize randomness in the attention maps, only to prevent the degenerate solution where all mixtures induce nearly the same time-averaged attention pattern.
-The FIFO buffer is kept short so that if the model enters a bad regime, the reference distribution can adapt quickly rather than anchoring training to stale behavior.
+which encourages the current input to differ from recent training history, to prevent a degenerate solution where all mixtures induce nearly the same time-averaged attention pattern.
 
 \subsubsection{SIGReg on Band Features}
-To address the more important failure mode---collapse of the post-FFN band features seen by the separator---we apply SIGReg~\cite{maes2025lewm} directly to the band feature embeddings. Let $\mathbf{Z}\in\mathbb{R}^{K\times d}$ be the time-averaged post-FFN band features for one sample. SIGReg standardizes $\mathbf{Z}$ to zero mean and unit variance, projects onto random unit directions, and penalises deviation of the projected distribution from an isotropic Gaussian via the Epps--Pulley characteristic-function test. This encourages the $K$ band embeddings to be spread out in $\mathbb{R}^d$ rather than collapsing to a low-dimensional subspace.
+To address the more important failure mode---collapse of the post-FFN band features seen by the separator---we apply SIGReg~\cite{maes2025lewm} directly to the band feature embeddings. Let $\mathbf{Z}\in\mathbb{R}^{K\times d}$ be the time-averaged post-FFN band features for one sample. SIGReg standardizes $\mathbf{Z}$ to zero mean and unit variance, projects onto random unit directions, and penalises deviation of the projected distribution from an isotropic Gaussian. This encourages the $K$ band embeddings to be spread out in $\mathbb{R}^d$ rather than collapsing to a low-dimensional subspace.
 
-The collapse barrier and smoothness penalty (below) operate on the normalized Gram matrix
+The collapse barrier and smoothness penalty operate on the normalized Gram matrix
 \begin{equation}
     \mathbf{G} = \operatorname{norm}(\mathbf{Z})\,\operatorname{norm}(\mathbf{Z})^\top \in \mathbb{R}^{K \times K},
     \label{eq:gram}
@@ -377,6 +375,7 @@ Figure~\ref{fig:sample_spread} zooms into a single band to show how different in
 \section{Future Work}
 
 The attention heatmaps reveal that narrow bands (width 1) cannot benefit from soft attention---they attend to single bins, collapsing to the baseline behavior. A promising direction is a \emph{hybrid encoder} that uses hard band-split for narrow bands and SFC only for wide bands, restoring spectral diversity where it matters while keeping adaptivity where it helps. Additionally, interpreting the learned attention patterns could guide \emph{automatic band-width discovery}, potentially reducing the 67-band count and further shrinking the model.
+\almg{ncreasing attention dimension to 67 may help}
 
 \section{Limitations \& Broader Impact}
 
