@@ -1,90 +1,171 @@
-<p align="center">
-  <img src="assets/logo.png" alt="Logo" width="150"/>
-</p>
-<h3  align="center">TIGER: Time-frequency Interleaved Gain Extraction and Reconstruction for Efficient Speech Separation</h3>
-<p align="center">
-  <strong>Mohan Xu<sup>*</sup>, Kai Li<sup>*</sup>, Guo Chen, Xiaolin Hu</strong><br>
-    <strong>Tsinghua University, Beijing, China</strong><br>
-    <strong><sup>*</sup>Equal contribution</strong><br>
-  <a href="https://arxiv.org/abs/2410.01469">📜 ICLR 2025</a> | <a href="https://cslikai.cn/TIGER/">🎶 Demo</a> | <a href="https://huggingface.co/datasets/JusperLee/EchoSet">🤗 Dataset</a>
+# AdapTIGER: Adaptive Spectral Feature Compression for Efficient Speech Separation
 
-<p align="center">
-  <img src="https://visitor-badge.laobi.icu/badge?page_id=JusperLee.TIGER" alt="访客统计" />
-  <img src="https://img.shields.io/github/stars/JusperLee/TIGER?style=social" alt="GitHub stars" />
-  <img alt="Static Badge" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" />
-</p>
+> AdapTIGER extends [TIGER](https://github.com/JusperLee/TIGER) (ICLR 2025) by replacing its fixed band-split encoder/decoder with a lightweight **Spectral Feature Compression (SFC)** cross-attention mechanism, enabling input-adaptive spectral grouping while reducing parameters by 15%.
 
-<p align="center">
+Based on:
+- **TIGER**: [Time-frequency Interleaved Gain Extraction and Reconstruction](https://arxiv.org/abs/2410.01469) (Xu et al., ICLR 2025)
+- **SFC**: [Spectral Feature Compression](https://github.com/b-sigpro/spectral-feature-compression) — input-adaptive frequency band learning
 
-> TIGER is a lightweight model for speech separation which effectively extracts key acoustic features through frequency band-split, multi-scale and full-frequency-frame modeling.
+---
 
-## 💥 News
+## Overview
 
-- **[2025-10-07]** We release the code and pre-trained model of TIGER-small and TIGER-tiny! 🚀 ([small](https://huggingface.co/JusperLee/TIGER-speech-small), [tiny](https://huggingface.co/JusperLee/TIGER-speech-tiny))
-- **[2025-01-23]** We release the code and pre-trained model of TIGER! 🚀 ([huggingface](https://huggingface.co/JusperLee/TIGER-speech))
-- **[2025-01-23]** We release the TIGER model and the EchoSet dataset! 🚀
+TIGER achieves competitive speech separation with only 822K parameters using hand-crafted frequency band splits (67 fixed sub-bands). However, these fixed boundaries cannot adapt to input characteristics — different speaker pitches, noise profiles, or acoustic conditions would benefit from different spectral groupings.
 
-## 📜 Abstract
+**AdapTIGER** replaces TIGER's 134 independent per-band modules (67 encoder + 67 decoder) with a single SFC encoder-decoder pair based on cross-attention. This:
 
-In this paper, we propose a speech separation model with significantly reduced parameter size and computational cost: Time-Frequency Interleaved Gain Extraction and Reconstruction Network (TIGER). TIGER leverages prior knowledge to divide frequency bands and applies compression on frequency information. We employ a multi-scale selective attention (MSA) module to extract contextual features, while introducing a full-frequency-frame attention (F^3A) module to capture both temporal and frequency contextual information. Additionally, to more realistically evaluate the performance of speech separation models in complex acoustic environments, we introduce a novel dataset called EchoSet. This dataset includes noise and more realistic reverberation (e.g., considering object occlusions and material properties), with speech from two speakers overlapping at random proportions. Experimental results demonstrated that TIGER significantly outperformed state-of-the-art (SOTA) model TF-GridNet on the EchoSet dataset in both inference speed and separation quality, while reducing the number of parameters by 94.3% and the MACs by 95.3%. These results indicate that by utilizing frequency band-split and interleaved modeling structures, TIGER achieves a substantial reduction in parameters and computational costs while maintaining high performance. Notably, TIGER is the first speech separation model with fewer than 1 million parameters that achieves performance close to the SOTA model.
+- **Reduces parameters** from 822K to 696K (15% reduction)
+- **Enables input-adaptive spectral grouping** — attention weights vary per input, allowing the model to dynamically adjust how frequency bins are grouped into bands
+- **Discovers harmonic structure** — mid-frequency bands learn to adaptively attend to the fundamental frequency (F0) region based on speaker content
 
-## TIGER
+## Key Contributions
 
-Overall pipeline of the model architecture of TIGER and its modules.
+1. **SFC Encoder/Decoder**: Replaces 134 fixed per-band modules with a single cross-attention mechanism. Learnable band queries (K=67) attend to frequency bins (F=321), producing soft, input-dependent spectral groupings.
+
+2. **G1 Gated Attention**: Per-head sigmoid gate applied after scaled dot-product attention, breaking the low-rank bottleneck (rank <= d_head) inherent in standard multi-head attention.
+
+3. **SVD Query Initialization**: Band queries initialized deterministically from the top singular vectors of the positional bias matrix — eliminates 3dB seed sensitivity observed with random initialization.
+
+4. **Four-Part Anti-Collapse Regularization** (AdapTIGER-Reg variant):
+   - Cosine-similarity log-barrier (prevents band collapse)
+   - Smoothness penalty (prevents sharp jumps in similarity matrix)
+   - SIGReg loss (prevents dimensionality collapse)
+   - Adaptivity reward (encourages input-dependent attention patterns)
+
+## Architecture
+
+AdapTIGER preserves TIGER's core separator (8 FFI blocks with F3A and MSA modules) and modifies only the encoder/decoder:
+
+```
+Input Mixture
+    |
+   STFT (win=640, hop=160) --> 321 freq bins x T frames
+    |
+  [SFC Encoder]  <-- NEW: cross-attention (67 band queries attend to 321 freq keys)
+    |               with G1 gating, positional bias, SwiGLU FFN
+    |
+  Separator (8 FFI blocks, unchanged from TIGER)
+    |
+  [SFC Decoder]  <-- NEW: cross-attention (321 freq queries attend to 67 band keys)
+    |
+  Complex Mask x iSTFT
+    |
+  Separated Sources (x2)
+```
 
 ![TIGER Model Architecture](assets/TIGER.png)
 
 ## Results
 
-Performance comparisons of TIGER and other existing separation models on ***Libri2Mix, LRS2-2Mix, and EchoSet***. Bold indicates optimal performance, and italics indicate suboptimal performance.
+Performance on EchoSet (two-speaker separation):
 
-![TIGER Model Architecture](assets/result.png)
+| Model | Params | Val SI-SDRi (dB) | Test SI-SDRi (dB) | Adaptivity | Eff. Rank | Band Cosine Sim |
+|-------|--------|-------------------|--------------------|-----------:|----------:|----------------:|
+| **Baseline TIGER** | 822K | 13.67 | 13.14 | 0 | 56.3/67 | 0.15 |
+| **AdapTIGER-clean** | 696K | 13.31 | 11.45 | 0.001 | 2.5/67 | 0.71 |
+| **AdapTIGER-reg** | 696K | 12.69 | 10.79 | 0.002 | 20.4/67 | 0.08 |
 
-Efficiency comparisons of TIGER and other models.
+- **AdapTIGER-clean**: No regularization. Learns input-adaptive attention but suffers band-feature collapse (all bands converge to similar representations).
+- **AdapTIGER-reg**: Trades 0.66dB for structured band diversity via four-part regularization.
 
-![TIGER Model Architecture](assets/efficiency.png)
-
-Comparison of performance and efficiency of cinematic sound separation models on DnR. '*' means the result comes from the original paper of DnR.
-
-![TIGER Model Architecture](assets/dnr.png)
-
-## 📦 Installation
+## Installation
 
 ```bash
-git clone https://github.com/JusperLee/TIGER.git
-cd TIGER
+git clone <this-repo>
+cd TIGER-plus
 pip install -r requirements.txt
 ```
 
-## 🚀 Quick Start
+## Usage
 
-### Test with Pre-trained Model
+### Training
 
+On a SLURM cluster (recommended):
 ```bash
-# Test using speech
-python inference_speech.py --audio_path test/mix.wav
-
-# Test using DnR
-python inference_dnr.py --audio_path test/test_mixture_466.wav
+sbatch train.slurm
 ```
 
-### Train with EchoSet
-
+Or directly with PyTorch Lightning:
 ```bash
-python audio_train.py --conf_dir configs/tiger.yml
+python audio_train.py --conf_dir configs/tiger-sfc-clean-v2.yml
 ```
 
-### Evaluate with EchoSet
+Available configurations:
+- `tiger-baseline-3s.yml` — Baseline TIGER (no SFC)
+- `tiger-sfc-clean-v2.yml` — AdapTIGER-clean (SFC, no regularization)
+- `tiger-sfc-v11-3s.yml` — AdapTIGER with SIGReg regularization
+
+### Evaluation
 
 ```bash
-python audio_test.py --conf_dir configs/tiger.yml
+python audio_test.py --conf_dir configs/tiger-sfc-clean-v2.yml
 ```
 
-### Huggingface Space
+Results are appended to `results/table_test.csv` and `results/table_validation.csv`.
 
-https://huggingface.co/spaces/fffiloni/TIGER-audio-extraction
+### Inference
 
-## 📖 Citation
+```bash
+python inference_speech.py --audio_path path/to/mixture.wav
+```
+
+### Dataset
+
+EchoSet (20,268 train / 4,604 val / 2,650 test samples at 16kHz):
+```bash
+sbatch download.slurm
+# or
+python download_echoset.py
+```
+
+## Project Structure
+
+```
+audio_train.py                    # Training entry point (Lightning CLI)
+audio_test.py                     # Evaluation entry point
+inference_speech.py               # Single-file inference
+
+configs/
+  tiger-baseline-3s.yml           # Baseline TIGER config
+  tiger-sfc-clean-v2.yml          # AdapTIGER-clean config
+  tiger-sfc-v11-3s.yml            # AdapTIGER with regularization
+
+look2hear/
+  models/
+    tiger.py                      # TIGER model (use_sfc flag toggles SFC)
+    sfc.py                        # SFC encoder/decoder (cross-attention)
+    sigreg.py                     # SIGReg anti-collapse regularizer
+  system/
+    audio_litmodule.py            # PyTorch Lightning training module
+  losses/
+    matrix.py                     # Loss functions (neg SI-SDR, neg SNR)
+    pit_wrapper.py                # Permutation Invariant Training
+  datas/
+    echosetdatamodule.py          # EchoSet data module
+  metrics/
+    wrapper.py                    # Evaluation metrics
+
+results/
+  table_test.csv                  # Test set results across experiments
+  table_validation.csv            # Validation results across experiments
+
+graphs/
+  plot_sfc_interpretability.py    # SFC attention visualization
+
+analysis_outputs/
+  sfc_interpretability/           # Attention heatmaps, adaptivity plots
+
+paper_figures/                    # Publication-ready figures
+
+train.slurm                       # SLURM training script (8 GPUs, DDP)
+eval.slurm                        # SLURM evaluation script
+download.slurm                    # SLURM dataset download script
+
+Experiments/                      # Training outputs (checkpoints, logs)
+DataPreProcess/EchoSet/           # Downloaded dataset
+```
+
+## Citation
 
 ```bibtex
 @article{xu2024tiger,
@@ -95,18 +176,6 @@ https://huggingface.co/spaces/fffiloni/TIGER-audio-extraction
 }
 ```
 
-## 📧 Contact
+## Acknowledgments
 
-If you have any questions, please feel free to contact us via `tsinghua.kaili@gmail.com`.
-
-
-"With magnitudes of the prior similar to the non-prior?" - That's the problem right now. The prior (P) ranges [-320, 0] while the content signal (Q*K) ranges [-0.2, 0.2]. The prior completely drowns out the content. For the model to be input-adaptive, these should be comparable in scale.
-
-
-
-
-python graphs/plot_training.py
-
-
-chmod +x graphs/plot_training.py
-./graphs/plot_training.py
+This project builds on [TIGER](https://github.com/JusperLee/TIGER) by Mohan Xu, Kai Li, Guo Chen, and Xiaolin Hu (Tsinghua University), and incorporates ideas from the [Spectral Feature Compression](https://github.com/b-sigpro/spectral-feature-compression) framework.
