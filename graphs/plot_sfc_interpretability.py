@@ -79,6 +79,7 @@ CLEAN_INFO = {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "
 CLEAN_SEEDS = [
     {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml", "log_jobs": [219484]},
     {"label": "clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-221252", "config": "tiger-sfc-clean-v2-seed1338.yml", "log_jobs": [221252]},
+    {"label": "clean-s1339", "ckpt_dir": "AdapTIGER-clean-v2-225108", "config": "tiger-sfc-clean-v2-seed1339.yml", "log_jobs": [225108]},
 ]
 CLEAN_COLOR = "#7C3AED"
 
@@ -740,8 +741,8 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path,
         if col_idx == 0:
             ax.set_ylabel("Band index\nwithin-sample mean", fontsize=11)
         ax.set_title(
-            f"{title}\nadj_cos={within_adj:.3f}  all_cos={within_all:.3f}  eff_rank={within_eff:.1f}/{K}  smooth={within_smooth:.4f}",
-            fontsize=10.5,
+            f"{title}\nadj={within_adj:.3f} all={within_all:.3f}\nrank={within_eff:.1f}/{K} sm={within_smooth:.4f}",
+            fontsize=9.5,
             fontweight="bold",
         )
 
@@ -759,22 +760,22 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path,
         if col_idx == 0:
             ax.set_ylabel("Band index\nprototype mean", fontsize=11)
         ax.set_title(
-            f"{title}\nadj_cos={proto_adj:.3f}  all_cos={proto_all:.3f}  eff_rank={proto_eff:.1f}/{K}  smooth={proto_smooth:.4f}",
-            fontsize=10.5,
+            f"{title}\nadj={proto_adj:.3f} all={proto_all:.3f}\nrank={proto_eff:.1f}/{K} sm={proto_smooth:.4f}",
+            fontsize=9.5,
             fontweight="bold",
         )
 
     plt.tight_layout()
-    fig.subplots_adjust(hspace=0.45, right=0.92)
+    fig.subplots_adjust(hspace=0.55, top=0.88, right=0.92)
     fig.colorbar(top_im, ax=axes[0, :].ravel().tolist(), shrink=0.82, pad=0.02, label="Cosine similarity")
     fig.colorbar(bottom_im, ax=axes[1, :].ravel().tolist(), shrink=0.82, pad=0.02, label="Cosine similarity")
     fig.suptitle(
         "Band Feature Diversity: Within-Sample vs Dataset-Average Similarity\n"
-        "Top row matches the training-time collapse objective; bottom row shows harsher prototype similarity after averaging across samples.\n"
-        "smooth = monotonic violation of cosine-similarity decay profile (lower = smoother).",
-        fontsize=14,
+        "Top: training-time collapse objective. Bottom: prototype similarity after averaging across samples.\n"
+        "sm = monotonic violation of cosine-similarity decay (lower = smoother).",
+        fontsize=12,
         fontweight="bold",
-        y=1.01,
+        y=0.99,
     )
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"

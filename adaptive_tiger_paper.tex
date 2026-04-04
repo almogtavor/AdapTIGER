@@ -76,20 +76,38 @@ AdapTIGER keeps the same 67 sub-bands, but replaces the rigid per-band averaging
 Spectral Feature Compression (SFC)~\cite{saijo2026sfc} addresses both issues for general source separation by replacing fixed per-band processing with cross-attention between learnable band queries and frequency-bin keys derived from the input.
 However, integrating SFC into a lightweight model like TIGER presents a challenge not encountered in larger architectures: with limited embedding dimensions, key representations tend to \emph{collapse}---producing nearly identical attention patterns regardless of input content.
 
-We draw inspiration from a recent work "LeWorldModel" on anti-collapse regularization in self-supervised world models~\cite{maes2025lewm}, which uses the \emph{SIGReg} (Sketched-Isotropic-Gaussian Regularizer) to prevent representation collapse by enforcing distributional diversity via random projections.
+We draw inspiration from a recent work on anti-collapse regularization in self-supervised world models~\cite{maes2025lewm}, which uses the \emph{SIGReg} (Sketched-Isotropic-Gaussian Regularizer) to prevent representation collapse by enforcing distributional diversity via random projections.
 
 Our contributions:
 \begin{enumerate}
     \item \textbf{AdapTIGER architecture}: we integrate SFC~\cite{saijo2026sfc} into TIGER, replacing separate 67 encoder modules and 67 decoder modules with two cross-attention layers augmented with a gate (inspired by G1 gated attention)~\cite{qiu2025gated}. The cross-attention follows the SFC design; our additions are G1 gating and SVD query initialization.
-    \item \textbf{Four-part anti-collapse regularization}: motivated by empirical interpretability, we introduce AdapTIGER-Reg, a regularized variant with a cosine-similarity barrier that caps pairwise band similarity, a smoothness penalty that prevents sharp jumps in the band-similarity matrix, a relation-aware SIGReg~\cite{maes2025lewm} diversity term on post-FFN band representations, and an adaptivity reward that encourages attention signatures to vary across inputs.
-    \item \textbf{SVD query initialization}: we initialize the learnable band queries from the singular value decomposition of the positional bias prior, providing a deterministic, structurally informed starting point that eliminates training instability across random seeds.
+    \item \textbf{Four-part anti-collapse regularization}: motivated by empirical interpretability, we introduce AdapTIGER-Reg, a regularized variant with a cosine-similarity barrier that caps pairwise band similarity, a smoothness penalty that prevents sharp jumps in the band-similarity matrix, a SIGReg~\cite{maes2025lewm} diversity term on post-FFN band feature embeddings, and an adaptivity reward that encourages attention patterns to vary across inputs.
+    \item \textbf{SVD query initialization}: we initialize learnable band queries used in AdapTIGER's cross-attention from the singular value decomposition of the positional bias prior, providing a deterministic, structurally informed starting point that eliminates training instability across seeds.
 \end{enumerate}
 
 %% ─────────────────────────────────────────────
-\section{Background: TIGER}
+\section{Related Work}
+
+\textbf{Band-split separation.}
+BSRNN~\cite{luo2023bsrnn} introduced the band-split paradigm for music source separation.
+TIGER~\cite{li2024tiger} adapts this to speech with interleaved time-frequency processing and achieves strong efficiency (822K params).
+TF-GridNet~\cite{wang2023tf} processes the full T-F grid without explicit band splitting but at higher computational cost.
+
+\textbf{Spectral Feature Compression.}
+Saijo and Bando~\cite{saijo2026sfc} proposed SFC-CA and SFC-mamba. SFC Cross-Attention, which acheived superior results, replaces band-split processing with cross-attention between learnable band queries and input-dependent frequency keys followed by FFNs, and achieved superior separation results in music and cinematic setups.
+
+\textbf{Gated attention.}
+Qiu et al.~\cite{qiu2025gated} introduced G1 gating for Transformer attention, where a per-head sigmoid gate applied after the scaled dot-product attention output breaks the $\mathbf{W}_V\mathbf{W}_O$ low-rank bottleneck. In our setting, mapping 321 frequency bins to 67 band outputs can require rank up to 67, but standard attention constrains each head to rank at most $d_h\!=\!16$; we adopt G1 gating to relax this bottleneck.
+
+\textbf{Anti-collapse regularization.}
+LeWorldModel~\cite{maes2025lewm} introduced SIGReg, a regularizer that prevents representation collapse by matching embeddings to an isotropic Gaussian via random projections.
+We apply SIGReg to post-FFN feature embeddings.
+
+%% ─────────────────────────────────────────────
+\section{Method: TIGER}
 
 TIGER~\cite{li2024tiger} operates on the complex STFT of the input mixture.
-Given a mixture waveform sampled at 16\,kHz, an STFT with window size 640 and hop 160 (the number of samples the STFT window advances between frames) yields $F=321$ frequency bins per frame.
+Given a mixture waveform sampled at 16\,kHz, an STFT with window size 640 (40 ms) and 10 ms (or hop 160--the number of samples the STFT window advances between frames) yields $F=321$ frequency bins per frame.
 These are partitioned into $K=67$ sub-bands following the \emph{LowFreqNarrowSplit} scheme:
 \begin{itemize}
     \item 0--1\,kHz: 40 sub-bands of 25\,Hz each (1 bin/sub-band),
@@ -100,13 +118,13 @@ These are partitioned into $K=67$ sub-bands following the \emph{LowFreqNarrowSpl
 \end{itemize}
 
 Each band's real and imaginary components are concatenated and projected to a shared feature dimension $N$ via per-band GroupNorm and $1\times1$ convolutions---67 independent modules.
-The resulting features are processed by $B$ FFI (Frequency-Frame Interleaved) blocks, each containing interleaved frequency and frame paths with multi-scale selective attention (MSA) and full-frequency-frame attention (F$^3$A).
-Per-band complex masks are estimated by another 67 independent modules (PReLU + Conv1d), applied to the input spectrum, and followed by inverse STFT.
+The resulting features are processed by $B=8$ FFI (Frequency-Frame Interleaved) blocks, each first applying frequency-axis processing (F$^3$A) and then time-axis processing (MSA).
+Per-band complex masks are estimated by another 67 independent modules (PReLU $\rightarrow$ Conv1d), applied to the input spectrum, and followed by inverse STFT.
 
-Training uses permutation-invariant training (PIT)~\cite{kolbaek2017pit} with negative SI-SDR~\cite{le2019sdr} as the loss function.
+Training uses permutation-invariant training (PIT)~\cite{kolbaek2017pit}, which matches the two separated waveforms to the two reference source waveforms under the best speaker assignment, with negative Scale-Invariant Signal-to-Distortion Ratio (SI-SDR~\cite{le2019sdr}) as the loss function, measuring waveform similarity.
 
 %% ─────────────────────────────────────────────
-\section{Proposed Methods}
+\section{Method: AdapTIGER and SFC}
 
 \begin{figure*}[t]
 \centering
@@ -117,48 +135,60 @@ Training uses permutation-invariant training (PIT)~\cite{kolbaek2017pit} with ne
 
 \subsection{SFC Encoder: Frequency Bins to Bands}
 
-We replace the 67 per-band GroupNorm+Conv1d modules with a single cross-attention encoder, adapted from SFC~\cite{saijo2026sfc}.
-
+We replace the 67 per-band GroupNorm+Conv1d modules with a single cross-attention encoder, adapted from the Spectral Feature Compression framework~\cite{saijo2026sfc}.
 Following SFC~\cite{saijo2026sfc}, given the input spectrogram $\mathbf{X} \in \mathbb{R}^{2 \times F \times T}$ (real and imaginary parts, $T$ = number of time frames), we first extract per-bin features via a 2D convolution with RMSNorm:
 \begin{equation}
     \tilde{\mathbf{Z}}^{\mathcal{E}} = \text{RMSNorm}\!\big(\text{Conv2d}(\mathbf{X})\big) \in \mathbb{R}^{d \times F \times T}
     \label{eq:input_proj}
 \end{equation}
-where $d$ is a small inner dimension. The Conv2d kernel ($3 \times 3$) captures local context across both frequency and time, but the subsequent cross-attention is applied independently per frame~\cite{saijo2026sfc}. These features serve as keys and values for cross-attention.
+where $d=32$ is an inner dimension. The Conv2d kernel ($3 \times 3$) captures context across both frequency and time. Subsequent cross-attention is applied independently per time frame~\cite{saijo2026sfc}. These features serve as keys and values for cross-attention.
 
-A set of $K=67$ learnable \emph{band query embeddings} $\mathbf{Q}^{\mathcal{E}} \in \mathbb{R}^{K \times d}$ (with $d=32$ and $H=2$ attention heads) attend to the $F=321$ frequency keys via multi-head cross-attention with positional bias, followed by a SwiGLU FFN~\cite{shazeer2020glu} with residual connection---both as proposed by SFC~\cite{saijo2026sfc}. We augment the cross-attention with G1 gating~\cite{qiu2025gated} (Section~\ref{sec:g1_gate}):
+A set of $K=67$ learnable \emph{band query embeddings} $\mathbf{Q}^{\mathcal{E}} \in \mathbb{R}^{K \times d}$ (in our setup $d=32$ and $H=2$ attention heads. On SFC-CA setup $d=64$ and $H=4$) attend to the $F=321$ frequency keys via multi-head cross-attention with positional bias, followed by a SwiGLU FFN~\cite{shazeer2020glu} with residual connection---both as proposed by SFC~\cite{saijo2026sfc}. We augment the cross-attention with G1 gating~\cite{qiu2025gated} (Section~\ref{sec:g1_gate}):
 \begin{align}
-    \hat{\mathbf{Z}} &= \text{GatedCrossAttn}(\mathbf{Q}^{\mathcal{E}}, \tilde{\mathbf{Z}}^{\mathcal{E}}, \tilde{\mathbf{Z}}^{\mathcal{E}}; \mathbf{P}_\text{enc}) \in \mathbb{R}^{K \times d} \label{eq:enc_attn} \\
-    \mathbf{Z} &= \text{FFN}_\text{SwiGLU}(\hat{\mathbf{Z}}) + \hat{\mathbf{Z}} \label{eq:enc_ffn}
+    \hat{\mathbf{Z}} &= \text{GatedCrossAttn}(\mathbf{Q}^{\mathcal{E}}, \tilde{\mathbf{Z}}^{\mathcal{E}}, \tilde{\mathbf{Z}}^{\mathcal{E}}; \mathbf{P}) \in \mathbb{R}^{K \times d} \label{eq:enc_attn} \\
+    \mathbf{Z}_\text{FFN} &= \text{FFN}_\text{SwiGLU}(\hat{\mathbf{Z}}) + \hat{\mathbf{Z}} \in \mathbb{R}^{K \times d}
+    \label{eq:enc_ffn}
 \end{align}
-where $\mathbf{P}_\text{enc} \in \mathbb{R}^{H \times K \times F}$ is a per-head positional bias encoding the original band structure (Section~\ref{sec:pos_bias}).
+where $\mathbf{P} \in \mathbb{R}^{H \times K \times F}$ is a per-head positional bias encoding the original band structure (Section~\ref{sec:pos_bias}).
 
 \subsubsection{G1 Gated Attention}
 \label{sec:g1_gate}
-Standard cross-attention computes $\mathbf{o}_h = \text{softmax}\!\big(\mathbf{q}_h\mathbf{k}_h^\top / \sqrt{d_h} + \mathbf{P}_h\big)\,\mathbf{v}_h$ for each head $h$, where $d_h = d/H$ is the per-head dimension. G1 gating~\cite{qiu2025gated} applies a per-head sigmoid gate to the output before the output projection:
+We compute cross-attention with a scaled positional bias $\gamma \mathbf{P}_h$ (where $\gamma$ is annealed from 2 to 1 over the first 15 epochs):
 \begin{equation}
-    \mathbf{o}_h \leftarrow \mathbf{o}_h \odot \sigma\!\big(\mathbf{W}_{\text{gate},h}\,\mathbf{x}_\text{kv}\big)
+    \mathbf{o}_h = \text{Softmax}\!\big(\mathbf{q}_h\mathbf{k}_h^\top / \sqrt{d_h} + \gamma \mathbf{P}_h\big)\,\mathbf{v}_h
+\end{equation}
+for each head $h$, where $d_h = d/H$ is the per-head dimension. We then apply a per-head sigmoid G1~\cite{qiu2025gated} gate to the head output before the output projection:
+\begin{equation}
+    \mathbf{o}_h \leftarrow \mathbf{o}_h \odot \sigma\!\big(\mathbf{W}_{\text{gate},h}\,\mathbf{z}_\text{kv}\big)
     \label{eq:g1_gate}
 \end{equation}
-where $\mathbf{W}_{\text{gate},h} \in \mathbb{R}^{d_h \times d}$ and $\mathbf{x}_\text{kv}$ are the key-value input features. In our lightweight setting ($d\!=\!32$, $H\!=\!2$), each head's value-output product $\mathbf{W}_V^h\mathbf{W}_O^h$ has rank at most $d_h\!=\!16$---a severe bottleneck for mapping 321 frequency features to 67 band outputs. The input-dependent sigmoid gate introduces non-linearity between $\mathbf{W}_V$ and $\mathbf{W}_O$, breaking this low-rank constraint and allowing each head to produce richer, input-dependent band representations.
+where $\mathbf{W}_{\text{gate},h} \in \mathbb{R}^{d_h \times d}$ and
+$\mathbf{z}_\text{kv} = \frac{1}{F}\sum_{f=1}^{F}\tilde{\mathbf{Z}}^{\mathcal{E}}_{:,f}$ is the frequency-mean key/value feature (per time frame).
+The gated heads are then concatenated and mapped back to $d$:
+\begin{equation}
+    \mathbf{o} = \text{Concat}(\mathbf{o}_1,\ldots,\mathbf{o}_H)\,\mathbf{W}_O + \mathbf{b}_O
+    \label{eq:out_proj}
+\end{equation}
+where $\mathbf{W}_O \in \mathbb{R}^{d \times d}$ is the output projection. In our setting ($d\!=\!32$, $H\!=\!2$), each head's value-output product $\mathbf{W}_V^h\mathbf{W}_O^h$ has rank at most $d_h\!=\!16$---a bottleneck for mapping 321 frequency features to 67 band outputs. The input-dependent sigmoid gate introduces non-linearity between $\mathbf{W}_V$ and $\mathbf{W}_O$, breaking this low-rank constraint and allowing each head to produce richer, input-dependent band representations.
 
 \subsubsection{SwiGLU FFN}
-Following SFC~\cite{saijo2026sfc}, the SwiGLU FFN~\cite{shazeer2020glu} applies per-band non-linear refinement with internal dimension $2d$:
+Following SFC~\cite{saijo2026sfc}, the SwiGLU FFN~\cite{shazeer2020glu} applies per-band non-linear refinement with dimension $2d$:
 \begin{equation}
-    \text{FFN}_\text{SwiGLU}(\mathbf{x}) = \mathbf{W}_\text{down}\big(\text{SiLU}(\mathbf{W}_\text{gate}\,\mathbf{x}) \odot \mathbf{W}_\text{up}\,\mathbf{x}\big)
+    \text{FFN}_\text{SwiGLU}(\mathbf{x}) = \mathbf{W}_\text{out}\big(\sigma_\text{swish}(\mathbf{W}_\text{gate}\,\mathbf{x}) \odot \mathbf{W}_\text{value}\,\mathbf{x}\big)
     \label{eq:swiglu}
 \end{equation}
-Note that the FFN weights are shared across all $K$ bands---it is a single module, not $K$ copies. The output is projected to the separator's feature dimension $N$ via a linear layer. Following the SFC paper, no skip connection is used around the cross-attention itself.
+Here $\sigma_\text{swish}(u)=u\cdot\sigma(u)$ denotes the Swish activation, with $\sigma(u)=1/(1+e^{-u})$. Note that the FFN weights are shared across all $K$ bands---it is a single module, not $K$ copies. The output is projected to the separator's feature dimension $N$ via a linear layer. Following the SFC paper, no skip connection is used around the cross-attention itself.
 
 \subsubsection{Position Bias}
 \label{sec:pos_bias}
-SFC~\cite{saijo2026sfc} introduces a positional bias that encodes the prior band structure into the cross-attention scores. Following their design, the bias $\mathbf{P}_\text{enc}$ is initialized to reflect the original band boundaries: each query has high affinity (near-zero bias) for frequency bins inside its band and linearly decaying negative bias outside. The raw bias values span a large range (up to $-320$ for distant bins), so we apply log-compression at initialization: $\mathbf{P} \leftarrow -\log(1+|\mathbf{P}|)$, mapping the range to $[-5.77, 0]$ with standard deviation $\sim\!1.16$. The bias is then made learnable, with each attention head maintaining its own copy.
+SFC~\cite{saijo2026sfc} introduces a positional bias that encodes the prior band structure into the cross-attention scores. Following their design, the bias $\mathbf{P}$ is initialized to reflect the original band boundaries: each query has near-zero bias for frequency bins inside its band and linearly decaying negative bias outside. The raw bias values span a large range (up to $-320$ for distant bins), so after empirical collapsed trainings, we applied log-compression at initialization: $\mathbf{P} \leftarrow -\log(1+|\mathbf{P}|)$, mapping the range to $[-5.77, 0]$ with standard deviation $\sim\!1.16$. The bias is then made learnable, with each attention head maintaining its own copy, as in SFC.
 
 \subsubsection{Query Initialization via SVD}
 \label{sec:svd_init}
-The band query embeddings $\mathbf{Q}^{\mathcal{E}}$ are the sole learned representation of band identity in the encoder. With standard random initialization, training outcomes vary dramatically across random seeds---we observe up to 4\,dB difference in validation SI-SDR from otherwise identical configurations, because tiny initial query vectors cascade through the attention mechanism into divergent early training dynamics.
+The band query embeddings $\mathbf{Q}^{\mathcal{E}}$ are the sole learned representation of band identity in the encoder. With random initialization, training outcomes vary dramatically across random seeds---we observe up to 3\,dB difference in validation SI-SDR from identical configurations, because tiny initial query vectors cascade through the attention mechanism into divergent training dynamics.
 
-To eliminate this sensitivity, we initialize the queries deterministically from the positional bias matrix $\mathbf{B} \in \mathbb{R}^{K \times F}$ (before log-compression), which encodes the prior band structure. We compute the truncated SVD $\mathbf{B} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ and set
+To eliminate this sensitivity, we initialize the queries deterministically from the log-compressed positional bias matrix $\mathbf{P} \in \mathbb{R}^{K \times F}$, which encodes the prior band structure.
+We compute the truncated SVD $\mathbf{P} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ and set
 \begin{equation}
     \mathbf{Q}^{\mathcal{E}}_\text{init} = \alpha\,\mathbf{U}_{:,\,1{:}d}
     \label{eq:svd_init}
@@ -207,14 +237,15 @@ which encourages the current input to differ from recent training history withou
 This term is intentionally weak: it is not meant to maximize randomness in the attention maps, only to prevent the degenerate solution where all mixtures induce nearly the same time-averaged attention pattern.
 The FIFO buffer is kept short so that if the model enters a bad regime, the reference distribution can adapt quickly rather than anchoring training to stale behavior.
 
-\subsubsection{Relation-Aware SIGReg}
-To address the more important failure mode---collapse of the post-FFN band features seen by the separator---we apply SIGReg~\cite{maes2025lewm} to \emph{Gram rows} rather than to attention signatures. Let $\mathbf{Z}\in\mathbb{R}^{K\times d}$ be the time-averaged post-FFN band features for one sample. We first build the normalized Gram matrix
+\subsubsection{SIGReg on Band Features}
+To address the more important failure mode---collapse of the post-FFN band features seen by the separator---we apply SIGReg~\cite{maes2025lewm} directly to the band feature embeddings. Let $\mathbf{Z}\in\mathbb{R}^{K\times d}$ be the time-averaged post-FFN band features for one sample. SIGReg standardizes $\mathbf{Z}$ to zero mean and unit variance, projects onto random unit directions, and penalises deviation of the projected distribution from an isotropic Gaussian via the Epps--Pulley characteristic-function test. This encourages the $K$ band embeddings to be spread out in $\mathbb{R}^d$ rather than collapsing to a low-dimensional subspace.
+
+The collapse barrier and smoothness penalty (below) operate on the normalized Gram matrix
 \begin{equation}
     \mathbf{G} = \operatorname{norm}(\mathbf{Z})\,\operatorname{norm}(\mathbf{Z})^\top \in \mathbb{R}^{K \times K},
     \label{eq:gram}
 \end{equation}
-where $\operatorname{norm}(\cdot)$ denotes row-wise $\ell_2$ normalization, so $G_{ij}$ is the cosine similarity between bands $i$ and $j$. We apply SIGReg to the rows of $\mathbf{G}$ (with the diagonal removed). Each row is a band-similarity fingerprint: if two bands behave as duplicates, their similarity fingerprints also become duplicates, making the collapse directly visible to the regularizer.
-This regularizes the \emph{relations} among bands in the space of band-to-band similarity patterns, encouraging distinct relational identities without enforcing exact orthogonality or non-overlapping frequency support.
+where $\operatorname{norm}(\cdot)$ denotes row-wise $\ell_2$ normalization, so $G_{ij}$ is the cosine similarity between bands $i$ and $j$.
 
 \subsubsection{Collapse Barrier}
 To continuously push all pairwise band similarities toward zero, we apply a log-barrier penalty to every off-diagonal entry of $\mathbf{G}$:
@@ -259,7 +290,7 @@ We compare the following configurations (all trained with 3 seeds and averaged):
 \begin{itemize}
     \item \textbf{Baseline TIGER}: Original TIGER with 67 fixed per-band encoder and decoder modules.
     \item \textbf{AdapTIGER-clean}: SFC encoder/decoder with $d\!=\!32$, $H\!=\!2$ heads, G1-gated cross-attention, and SVD query initialization. Trained with separation loss only---no auxiliary regularizers.
-    \item \textbf{AdapTIGER-reg}: Same architecture as AdapTIGER-clean, plus a four-part anti-collapse regularization suite: a cosine-similarity log-barrier, a smoothness penalty, a Gram-row SIGReg diversity term, and a cross-input adaptivity reward. This variant was motivated by interpretability analysis during experimentation, which revealed that the shared cross-attention tends toward band-feature collapse without explicit diversity pressure (Section~\ref{sec:analysis}).
+    \item \textbf{AdapTIGER-reg}: Same architecture as AdapTIGER-clean, plus a four-part anti-collapse regularization suite: a cosine-similarity log-barrier, a smoothness penalty, a SIGReg diversity term on band feature embeddings, and a cross-input adaptivity reward. This variant was motivated by interpretability analysis during experimentation, which revealed that the shared cross-attention tends toward band-feature collapse without explicit diversity pressure (Section~\ref{sec:analysis}).
 \end{itemize}
 
 \subsection{Results}
@@ -294,8 +325,8 @@ We measure input adaptivity as the standard deviation of attention weights acros
 
 Figure~\ref{fig:cosine_similarity} compares the pairwise cosine similarity of band features between baseline TIGER and AdapTIGER. The baseline's 67 independent per-band modules naturally produce diverse representations, while AdapTIGER's shared cross-attention requires the log-barrier regularizer to maintain diversity.
 
-\subsubsection{Why relation-aware SIGReg}
-Applying SIGReg directly to raw band features is insufficient: it can be satisfied by a small set of spread-out prototypes reused across many bands, while the cosine heatmap still shows large blocks of redundant bands and very low effective rank. Gram-row SIGReg addresses this by regularizing in the space of band-to-band relation patterns, making duplicate bands directly visible to the penalty.
+\subsubsection{Why SIGReg on band features}
+SIGReg on band features encourages the $K$ embeddings to be isotropically distributed in $\mathbb{R}^d$, penalising the degenerate case where many bands share nearly identical representations. Combined with the cosine-similarity barrier (which directly penalises high pairwise similarity) and the smoothness penalty (which prevents sharp transitions in the similarity structure), SIGReg provides a complementary distributional pressure that discourages low-rank collapse even when individual pairwise similarities remain moderate.
 
 \subsubsection{Attention entropy and input adaptivity}
 
@@ -325,25 +356,6 @@ Figure~\ref{fig:entropy} shows the attention entropy per band. Wider bands benef
 Figure~\ref{fig:sample_spread} zooms into a single band to show how different input mixtures produce different attention profiles---the shaded min--max range demonstrates that the soft frequency routing genuinely varies per input, not just across training seeds.
 
 %% ─────────────────────────────────────────────
-\section{Related Work}
-
-\textbf{Band-split separation.}
-BSRNN~\cite{luo2023bsrnn} introduced the band-split paradigm for music source separation.
-TIGER~\cite{li2024tiger} adapts this to speech with interleaved time-frequency processing and achieves strong efficiency (822K params).
-TF-GridNet~\cite{wang2023tf} processes the full T-F grid without explicit band splitting but at higher computational cost.
-
-\textbf{Spectral Feature Compression.}
-Saijo and Bando~\cite{saijo2026sfc} proposed SFC, which replaces fixed band-split processing with cross-attention between learnable band queries and input-dependent frequency keys, followed by SwiGLU FFNs.
-We adapt SFC to TIGER's lightweight setting with Conv2d preprocessing and a single attention layer plus SwiGLU FFN per encoder/decoder.
-
-\textbf{Gated attention.}
-Qiu et al.~\cite{qiu2025gated} introduced G1 gating for Transformer attention, where a per-head sigmoid gate applied after the scaled dot-product attention output breaks the $\mathbf{W}_V\mathbf{W}_O$ low-rank bottleneck. We adopt G1 gating in our cross-attention layers to overcome the severe rank-$d_h$ constraint in our lightweight setting ($d_h\!=\!16$).
-
-\textbf{Anti-collapse regularization.}
-LeWorldModel~\cite{maes2025lewm} introduced SIGReg, a regularizer that prevents representation collapse by matching embeddings to an isotropic Gaussian via random projections.
-We apply SIGReg to Gram rows of band features and complement it with a cosine-similarity barrier and a smoothness penalty.
-
-%% ─────────────────────────────────────────────
 \section{Future Work}
 
 The attention heatmaps reveal that narrow bands (width 1) cannot benefit from soft attention---they attend to single bins, collapsing to the baseline behavior. A promising direction is a \emph{hybrid encoder} that uses hard band-split for narrow bands and SFC only for wide bands, restoring spectral diversity where it matters while keeping adaptivity where it helps. Additionally, interpreting the learned attention patterns could guide \emph{automatic band-width discovery}, potentially reducing the 67-band count and further shrinking the model.
@@ -356,7 +368,7 @@ AdapTIGER-clean trails baseline TIGER by $\sim$0.8\,dB on validation and is with
 \section{Conclusion}
 
 We presented AdapTIGER, which replaces TIGER's 134 fixed per-band modules with input-adaptive spectral feature compression via G1-gated cross-attention~\cite{qiu2025gated} and SwiGLU FFNs.
-The key technical insights are: (1)~lightweight cross-attention suffers from band-feature collapse, which we address with a four-part anti-collapse strategy combining a cosine-similarity barrier, a smoothness penalty, relation-aware SIGReg, and a cross-input adaptivity reward; and (2)~random query initialization causes severe seed sensitivity, which we eliminate by initializing queries from the SVD of the positional bias prior.
+The key technical insights are: (1)~lightweight cross-attention suffers from band-feature collapse, which we address with a four-part anti-collapse strategy combining a cosine-similarity barrier, a smoothness penalty, SIGReg on band feature embeddings, and a cross-input adaptivity reward; and (2)~random query initialization causes severe seed sensitivity, which we eliminate by initializing queries from the SVD of the positional bias prior.
 This combination enables input-adaptive spectral grouping with fewer parameters than baseline TIGER.
 
 \begin{thebibliography}{00}

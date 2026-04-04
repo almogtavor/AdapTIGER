@@ -352,6 +352,12 @@ EXPERIMENTS = [
         "marker": "d",
         "jobs": [220347],
     },
+    {
+        "label": "AdapTIGER clean (seed=1339)",
+        "color": "#007AFF",
+        "marker": "d",
+        "jobs": [225108],
+    },
 ]
 
 
