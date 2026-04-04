@@ -1,6 +1,7 @@
-# TIGER with SFC encoder/decoder (3.0s, d_inner=16, n_heads=1)
-# Replaces 67 per-band BN/mask modules with shared cross-attention.
-# ~618K params (25% fewer than baseline 822K).
+# TIGER with SFC v19 (3.0s, d_inner=32, n_heads=2, G1 gated attention)
+# v19: deterministic SVD query init from position bias (U_k directions only),
+#      d_inner reduced 48→32, band_collapse_lambda bumped 0.333→1.0,
+#      collapse schedule bug fixed (active from epoch 0).
 audionet:
   audionet_name: TIGER
   audionet_config:
@@ -12,8 +13,27 @@ audionet:
     stride: 160
     num_sources: 2
     use_sfc: true
-    sfc_d_inner: 16
-    sfc_n_heads: 1
+    sfc_d_inner: 32
+    sfc_n_heads: 2
+    sfc_gated_attention: true
+    band_sigreg_target_ratio: 0.0
+    band_collapse_lambda: 1.0
+    band_collapse_start_epoch: 0
+    band_collapse_full_epoch: 15
+    band_feature_sigreg_lambda: 1.0
+    band_feature_sigreg_start_factor: 0.25
+    band_feature_sigreg_full_epoch: 10
+    band_smooth_lambda: 1.0
+    band_smooth_warmup_epochs: 0
+    adaptivity_reg_target_ratio: 0.02
+    band_sigreg_warmup_epochs: 12
+    adaptivity_reg_warmup_epochs: 0
+    adaptivity_buffer_size: 12
+    pos_bias_scale_start: 2.0
+    pos_bias_scale_end: 1.0
+    pos_bias_scale_epochs: 15
+    sigreg_n_proj: 64
+    sigreg_n_quad: 32
 
 loss:
   train:
@@ -69,4 +89,4 @@ datamodule:
     persistent_workers: false
 
 exp:
-  exp_name: TIGER-SFC-3s
+  exp_name: TIGER-SFC-v19-3s
