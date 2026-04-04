@@ -236,3 +236,6 @@ input_adaptive_SFC/
 attention_residual/
 LeWorldModel_paper/
 gated_attention/
+_v19_override/
+.tmp-220462_/
+.tmp-219484_/
