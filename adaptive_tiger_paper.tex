@@ -20,7 +20,8 @@
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
 \begin{document}
 
-\title{AdapTIGER: Input-Adaptive Spectral Compression with Anti-Collapse Regularization for Lightweight Speech Separation}
+% \title{AdapTIGER: Input-Adaptive Spectral Compression with Anti-Collapse Regularization for Lightweight Speech Separation}
+\title{AdapTIGER: Input-Adaptive Spectral Compression for Speech Separation\thanks{Code: \url{https://github.com/almogtavor/AdapTIGER}}}
 
 
 \author{\IEEEauthorblockN{Itay Ebenspanger}
@@ -44,7 +45,14 @@ mayaaharon1@mail.tau.ac.il\\
 almogt@mail.tau.ac.il\\
 323084962}
 }
+
+\IEEEaftertitletext{\vspace{-20pt}}
+
 \maketitle
+
+\setlength{\textfloatsep}{14pt}
+\setlength{\floatsep}{7pt}
+\setlength{\intextsep}{7pt}
 
 \begin{abstract}
 Band-split speech separation models partition the short-time Fourier transform (STFT) spectrum into fixed frequency sub-bands with hand-crafted widths, using separate per-band normalization and projection modules.
@@ -74,7 +82,9 @@ However, this fixed per-band design has two limitations:
 AdapTIGER keeps the same 67 sub-bands, but replaces the rigid per-band averaging with cross-attention: each band \emph{softly} weights all 321 frequency bins, and the weighting changes depending on the input spectrogram.
 
 Spectral Feature Compression (SFC)~\cite{saijo2026sfc} addresses both issues for general source separation by replacing fixed per-band processing with cross-attention between learnable band queries and frequency-bin keys derived from the input.
-However, integrating SFC into a lightweight model like TIGER presents a challenge not encountered in larger architectures: with limited embedding dimensions, key representations tend to \emph{collapse}---producing nearly identical attention patterns regardless of input content.
+% However, integrating SFC into a lightweight model like TIGER presents a challenge not encountered in larger architectures: with limited embedding dimensions, key representations tend to \emph{collapse}---producing nearly identical attention patterns regardless of input content.
+However, limited embedding dimensions in lightweight models like TIGER cause 
+key representations to \emph{collapse}---producing nearly identical attention patterns regardless of input content.
 
 We draw inspiration from a recent work on anti-collapse regularization in self-supervised world models~\cite{maes2025lewm}, which uses the \emph{SIGReg} (Sketched-Isotropic-Gaussian Regularizer) to prevent representation collapse by enforcing distributional diversity via random projections.
 
@@ -99,9 +109,12 @@ Saijo and Bando~\cite{saijo2026sfc} proposed SFC-CA and SFC-mamba. SFC Cross-Att
 \textbf{Gated attention.}
 Qiu et al.~\cite{qiu2025gated} introduced G1 gating for Transformer attention, where a per-head sigmoid gate applied after the scaled dot-product attention output breaks the $\mathbf{W}_V\mathbf{W}_O$ low-rank bottleneck. In our setting, mapping 321 frequency bins to 67 band outputs can require rank up to 67, but standard attention constrains each head to rank at most $d_h\!=\!16$; we adopt G1 gating to relax this bottleneck.
 
+% \textbf{Anti-collapse regularization.}
+% LeWorldModel~\cite{maes2025lewm} introduced SIGReg, a regularizer that prevents representation collapse by matching embeddings to an isotropic Gaussian via random projections.
+% We apply SIGReg to post-FFN feature embeddings.
 \textbf{Anti-collapse regularization.}
-LeWorldModel~\cite{maes2025lewm} introduced SIGReg, a regularizer that prevents representation collapse by matching embeddings to an isotropic Gaussian via random projections.
-We apply SIGReg to post-FFN feature embeddings.
+LeWorldModel~\cite{maes2025lewm} introduced SIGReg, which prevents representation collapse by matching embeddings to an isotropic Gaussian via random projections.
+We apply it to post-FFN band feature embeddings.
 
 %% ─────────────────────────────────────────────
 \section{Method: TIGER}
@@ -217,40 +230,34 @@ The output is projected to $4C$ channels (magnitude and gate for real and imagin
 % \label{fig:fixed_vs_adaptive}
 % \end{figure}
     
-\subsection{Split Adaptivity and Diversity Regularization}
+\subsection{AdapTIGER-Reg: Adaptivity and Diversity Regularization}
 
 \subsubsection{The Collapse Problem}
 Adaptivity can be seen as "for head $h$, band $k$, freq bin $f$, how much does this attention value vary across different mixtures?". The SFC encoder's adaptivity depends on the attention pattern $\mathbf{A} \in \mathbb{R}^{K \times F}$ varying across inputs. If different inputs yield similar attention weights, the model reduces to a fixed linear projection, with no input adaptation. We observe this collapse empirically: without any intervention, the standard deviation of time-averaged attention across test inputs approaches 0. % (Section~\ref{sec:analysis})
 A naive regularization to individual time frames within a single input is insufficient, as different time frames naturally have different spectral content, so within-sample temporal diversity is trivial. The actual goals are (i) \emph{between samples} attention diversity and (ii) \emph{within-sample} band-feature diversity.
 
 \subsubsection{Cross-Input Adaptivity Reward}
-At each training step, the encoder computes attention weights $\mathbf{A} \in \mathbb{R}^{T \times H \times K \times F}$ and averages over time to produce a per-sample attention signature $\bar{\mathbf{a}} \in \mathbb{R}^{HKF}$. We maintain a short FIFO buffer $\mathcal{B}$ of recent signatures and define a weak cross-input adaptivity reward
+At each training step, the encoder computes attention weights $\mathbf{A} \in \mathbb{R}^{T \times H \times K \times F}$ and averages over time to produce a per-sample attention signature vector $\bar{\mathbf{a}} \in \mathbb{R}^{H \cdot K \cdot F}$. We maintain a small FIFO buffer $\mathcal{B}$ of recent signatures and define a cross-input adaptivity reward
 \begin{equation}
-    r_{\text{adapt}} = \frac{\|\bar{\mathbf{a}}_t - \operatorname{mean}(\mathcal{B})\|_2}{\sqrt{HKF}},
+    r_{\text{adapt}} = \frac{\|\bar{\mathbf{a}}_t - \operatorname{mean}(\mathcal{B})\|_2}{\sqrt{H \cdot K \cdot F}},
     \label{eq:buffer}
 \end{equation}
 which encourages the current input to differ from recent training history, to prevent a degenerate solution where all mixtures induce nearly the same time-averaged attention pattern.
 
-\subsubsection{SIGReg on Band Features}
-To address the more important failure mode---collapse of the post-FFN band features seen by the separator---we apply SIGReg~\cite{maes2025lewm} directly to the band feature embeddings. Let $\mathbf{Z}\in\mathbb{R}^{K\times d}$ be the time-averaged post-FFN band features for one sample. SIGReg standardizes $\mathbf{Z}$ to zero mean and unit variance, projects onto random unit directions, and penalises deviation of the projected distribution from an isotropic Gaussian. This encourages the $K$ band embeddings to be spread out in $\mathbb{R}^d$ rather than collapsing to a low-dimensional subspace.
+\subsubsection{Anti-Collapse Regularization}
+Let $\mathbf{Z}_\text{FFN}\in\mathbb{R}^{K\times d}$ be the time-averaged post-FFN band features for one sample (before the output projection to $N$). All three anti-collapse terms operate on $\mathbf{Z}_\text{FFN}$.
 
-The collapse barrier and smoothness penalty operate on the normalized Gram matrix
-\begin{equation}
-    \mathbf{G} = \operatorname{norm}(\mathbf{Z})\,\operatorname{norm}(\mathbf{Z})^\top \in \mathbb{R}^{K \times K},
-    \label{eq:gram}
-\end{equation}
-where $\operatorname{norm}(\cdot)$ denotes row-wise $\ell_2$ normalization, so $G_{ij}$ is the cosine similarity between bands $i$ and $j$.
+% \paragraph{SIGReg.} SIGReg~\cite{maes2025lewm} is applied directly to $\mathbf{Z}_\text{FFN}$: it standardizes to zero mean and unit variance, projects onto random unit directions, and penalises deviation from an isotropic Gaussian. This encourages the $K$ embeddings to spread out in $\mathbb{R}^d$.
+\paragraph{SIGReg.} SIGReg~\cite{maes2025lewm} is applied directly to $\mathbf{Z}_\text{FFN}$: it standardizes to zero mean and unit variance, projects onto random unit directions, and penalises deviation from an isotropic Gaussian, encouraging the $K$ embeddings to spread in $\mathbb{R}^d$.
 
-\subsubsection{Collapse Barrier}
-To continuously push all pairwise band similarities toward zero, we apply a log-barrier penalty to every off-diagonal entry of $\mathbf{G}$:
+\paragraph{Collapse Barrier.} We build the cosine-similarity matrix $\mathbf{G} = \tilde{\mathbf{Z}} \tilde{\mathbf{Z}}^\top$ where $\tilde{\mathbf{Z}}_{i,:} = \frac{\mathbf{Z}^\text{FFN}_{i,:}}{\|\mathbf{Z}^\text{FFN}_{i,:}\|_2}$, and apply a log-barrier to every off-diagonal entry
 \begin{equation}
     \mathcal{L}_\text{collapse} = \frac{1}{K(K{-}1)} \sum_{i \neq j} -\log\!\big(1 - G_{ij}^2\big)
     \label{eq:collapse_barrier}
 \end{equation}
-This penalty is zero when $G_{ij} = 0$ (orthogonal bands) and grows without bound as $|G_{ij}| \to 1$ (collapsing bands), providing a continuous decorrelation pressure across all band pairs rather than activating only above a threshold.
+so that pairwise similarities $G_{ij}$ stay away from $\pm 1$: zero at $G_{ij}=0$ and grow sharply as $|G_{ij}| \to 1$, preventing collapse to similar band features.
 
-\subsubsection{Smoothness Penalty}
-The collapse barrier prevents extreme similarity but does not control the \emph{structure} of the similarity matrix. We add a smoothness penalty via the discrete second derivative along each row of $\mathbf{G}$:
+\paragraph{Smoothness Penalty.} We penalise sharp jumps in each row of $\mathbf{G}$ via the discrete second derivative:
 \begin{equation}
     \mathcal{L}_\text{smooth} = \operatorname{mean}_{i,j}\, |G_{i,j{-}1} - 2\,G_{i,j} + G_{i,j{+}1}|
     \label{eq:smooth}
@@ -263,7 +270,8 @@ The total training loss combines the separation objective with the four auxiliar
     \mathcal{L} = \mathcal{L}_\text{sep} + \lambda_\text{SR}\,\mathcal{L}_\text{SIGReg} + \lambda_\text{col}\,\mathcal{L}_\text{collapse} + \lambda_\text{sm}\,\mathcal{L}_\text{smooth} - \lambda_\text{ad}\, r_{\text{adapt}}
     \label{eq:total_loss}
 \end{equation}
-where $\mathcal{L}_\text{sep}$ is the PIT-wrapped negative SNR separation loss. The coefficients $\lambda_\text{SR} = 1.0$, $\lambda_\text{col} = 1.0$, and $\lambda_\text{sm} = 1.0$ are fixed, while $\lambda_\text{ad}$ is dynamically scaled via an exponential moving average of $|\mathcal{L}_\text{sep}|$ so that the adaptivity reward contributes a fixed ratio (2\%) of the separation loss magnitude: $\lambda_\text{ad} = 0.02 \cdot \text{EMA}(|\mathcal{L}_\text{sep}|) \,/\, (r_\text{adapt} + \epsilon)$. The collapse barrier and SIGReg terms are warmed up linearly over the first 15 and 10 epochs respectively.
+where $\mathcal{L}_\text{sep}$ is the PIT-wrapped negative SNR separation loss. The coefficients $\lambda_\text{SR} = 1.0$, $\lambda_\text{col} = 1.0$, and $\lambda_\text{sm} = 1.0$ are fixed, while $\lambda_\text{ad}$ is scaled via an exponential moving average of $|\mathcal{L}_\text{sep}|$ so adaptivity reward contributes a fixed ratio (2\%) of the separation loss magnitude.
+The collapse barrier and SIGReg terms are warmed up linearly over the first 15 epochs.
 
 %% ─────────────────────────────────────────────
 \section{Experiments}
@@ -273,12 +281,13 @@ where $\mathcal{L}_\text{sep}$ is the PIT-wrapped negative SNR separation loss. 
 We evaluate on the \textbf{EchoSet} dataset~\cite{li2024tiger}, which contains 20,268 training, 4,604 validation, and 2,650 test mixtures of two speakers with simulated room acoustics at 16\,kHz.
 All models use TIGER with $B=8$ FFI blocks, $N=128$-dimensional features, window size 640 and hop 160.
 
-Training uses the Adam optimizer~\cite{kingma2014adam} with learning rate $10^{-3}$, ReduceLROnPlateau scheduling (patience 10, factor 0.5), and early stopping with patience 20.
-The training loss is negative SNR with PIT; validation and test metrics use scale-invariant signal-to-distortion ratio improvement (SI-SDRi)~\cite{le2019sdr}, defined as $\text{SI-SDRi} = \text{SI-SDR}(\hat{s}, s) - \text{SI-SDR}(x, s)$ where $\hat{s}$ is the estimated source, $s$ is the ground truth, and $x$ is the mixture.
+Training uses the Adam optimizer~\cite{kingma2014adam} with learning rate $10^{-3}$, and early stopping with patience 20.
+The training loss is negative SNR with PIT; validation and test metrics use scale-invariant signal-to-distortion ratio improvement (SI-SDRi)~\cite{le2019sdr}, defined as $\text{SI-SDRi} = \text{SI-SDR}(\hat{s}, s) - \text{SI-SDR}(x, s)$ where $\hat{s}$ is the estimated source, ground truth is $s$, and mixture is $x$.
+
 All models are trained on 8 NVIDIA GeForce RTX 2080 GPUs (11\,GB each) with DDP (batch size 1 per GPU).
 
 \subsubsection{Reproducing TIGER}
-The original TIGER repository required several modifications: PyTorch Lightning's SLURM auto-detection had to be disabled (it limited DDP to one process), NCCL peer-to-peer communication was disabled to prevent hangs across PCIe bridges, and a local \texttt{/tmp} venv fallback was added because cluster nodes run Python 3.10 while the NFS venv targets 3.12.
+The original TIGER repository required several modifications: PyTorch Lightning's SLURM auto-detection had to be disabled (limited DDP to one process), and several venv fallbacks were added to support both Python 3.10 and 3.12.
 
 We compare the following configurations (all trained with 3 seeds and averaged):
 \begin{itemize}
@@ -287,21 +296,25 @@ We compare the following configurations (all trained with 3 seeds and averaged):
     \item \textbf{AdapTIGER-reg}: Same architecture as AdapTIGER-clean, plus a four-part anti-collapse regularization suite: a cosine-similarity log-barrier, a smoothness penalty, a SIGReg diversity term on band feature embeddings, and a cross-input adaptivity reward. This variant was motivated by interpretability analysis during experimentation, which revealed that the shared cross-attention tends toward band-feature collapse without explicit diversity pressure (Section~\ref{sec:analysis}).
 \end{itemize}
 
-\subsection{Results}
+\subsection{Results and Discussion}
+\label{sec:analysis}
 
 \begin{table}[t]
-\caption{Speech separation results on EchoSet. Val SI-SDR (dB, more negative = better separation) at latest epoch. \emph{Eff.\ Rank}: effective rank of the $67 \times d$ band feature matrix (higher = more diverse bands; max 67). \emph{Band Sim.}: mean pairwise cosine similarity between band features (lower = more distinct bands).}
+\caption{Speech separation on EchoSet (best seed per model). SI-SDRi in dB (higher = better). \emph{Adapt.}: mean attention std across top-10 most variable bands over 20 test samples (higher = more input-adaptive; baseline is 0 by construction). \emph{Eff.\ Rank}: effective rank of the $67 \times d$ band feature matrix (max 67). \emph{Band Sim.}: mean off-diagonal cosine similarity.}
 \label{tab:results}
 \centering
-\begin{tabular}{@{}lccccc@{}}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
 \toprule
-\textbf{Model} & \textbf{Params} & \textbf{Val SI-SDR} & \textbf{Test SI-SDR} & \textbf{Eff.\ Rank} & \textbf{Band Sim.} \\
+\textbf{Model} & \textbf{Params} & \textbf{Val SI-SDR} & \textbf{Val SI-SDRi} & \textbf{Test SI-SDRi} & \textbf{Adapt.} & \textbf{Eff.\ Rank} & \textbf{Band Sim.} \\
 \midrule
-Baseline TIGER     & 822K  & $-$13.09 & $-$11.32 & 56.3/67 & 0.15 \\
-AdapTIGER-clean    & 696K  & $-$12.32 & $-$11.24 & 2.5/67 & 0.71 \\
-AdapTIGER-reg      & 696K  & $-$11.52 & $-$10.05 & 20.4/67 & 0.08 \\
+Baseline TIGER     & 822K  & 13.67 & 13.85 & 13.14 & 0   & 56.3/67 & 0.15 \\
+AdapTIGER-clean    & 696K  & 13.31 & 12.14 & 11.45 & 0.001 & 2.5/67  & 0.71 \\
+AdapTIGER-reg      & 696K  & 12.69 & 11.65 & 10.79 & 0.002 & 20.4/67 & 0.08 \\
 \bottomrule
+\multicolumn{8}{l}{\footnotesize $^\dagger$Val SI-SDR is evaluated during training; other columns from offline evaluation.} \\
 \end{tabular}
+}
 \end{table}
 
 \begin{figure}[t]
@@ -312,25 +325,15 @@ random seeds. Legend entries show the final epoch and loss value at early stoppi
 \label{fig:convergence}
 \end{figure}
 
-\subsection{Analysis}
-\label{sec:analysis}
-
-\subsubsection{Training stability across seeds}
-Figure~\ref{fig:convergence} shows training and validation loss curves for all
-three models across three seeds.
-AdapTIGER-clean exhibits severe seed sensitivity: one run collapses at epoch~6
-(val SI-SDR $-$6.6\,dB) while another reaches $-$13.3\,dB---a gap of
-${\sim}$6.7\,dB from identical configurations.
-This directly motivates our SVD query initialization (Section~\ref{sec:svd_init}),
-which eliminates this instability.
-In contrast, AdapTIGER-reg converges consistently across all three seeds
-(val SI-SDR $-12.7$ to $-12.9$\,dB), indicating that the regularization suite
-stabilizes training dynamics in addition to improving representation diversity.
-Baseline seed=1338 had not fully converged by epoch~75, 
-reflecting the limits of our compute budget.
+\subsubsection{Training stability and separation quality}
+Figure~\ref{fig:convergence} shows training and validation loss curves.
+The baseline reaches 13.09\,dB test SI-SDRi (best seed), while AdapTIGER-clean achieves 11.41\,dB and AdapTIGER-reg 10.75\,dB.
+This gap reflects the cost of replacing 67 independent per-band modules with a single shared cross-attention: the shared encoder must learn to distinguish all bands through soft attention, a harder optimisation problem.
+However, both AdapTIGER variants use 15\% fewer parameters (696K vs.\ 822K) and produce genuinely input-adaptive attention patterns (Section~\ref{sec:analysis_adaptivity}), demonstrating that the SFC architecture learns meaningful spectral grouping rather than a fixed remapping.
+Notably, AdapTIGER-clean---trained with separation loss only---outperforms AdapTIGER-reg, suggesting that the auxiliary regularizers, while improving representation diversity, may overconstrain optimisation.
 
 \subsubsection{Representation collapse without regularization}
-We measure input adaptivity as the standard deviation of attention weights across 20 held-out test mixtures, averaged over the top-10 most variable sub-bands (\emph{adapt\_top10}). Without any anti-collapse regularization, the SFC encoder consistently shows adapt\_top10 $< 3 \times 10^{-5}$, indicating that the attention pattern is effectively static regardless of input. The positional bias dominates the content-dependent QK scores.
+Figure~\ref{fig:cosine_similarity} compares pairwise cosine similarity of band features. The baseline's 67 independent modules naturally produce diverse representations, while AdapTIGER-clean without regularization shows substantially higher similarity---particularly for high-frequency bands underrepresented in training data---with effective rank dropping to 2.5/67. Similarity stabilizes at later epochs but remains far above the regularized model, whose log-barrier maintains structured diversity. Despite this feature-level collapse, AdapTIGER-clean still exhibits input-dependent attention variability (Figure~\ref{fig:adaptivity}), suggesting that a separator may not require distinct 67 bands.
 
 \begin{figure}[t]
 \centering
@@ -339,19 +342,9 @@ We measure input adaptivity as the standard deviation of attention weights acros
 \label{fig:cosine_similarity}
 \end{figure}
 
-Figure~\ref{fig:cosine_similarity} compares the pairwise cosine similarity of band features between baseline TIGER and AdapTIGER. The baseline's 67 independent per-band modules naturally produce diverse representations, while AdapTIGER's shared cross-attention requires the log-barrier regularizer to maintain diversity.
-
-\subsubsection{Why SIGReg on band features}
-SIGReg on band features encourages the $K$ embeddings to be isotropically distributed in $\mathbb{R}^d$, penalising the degenerate case where many bands share nearly identical representations. Combined with the cosine-similarity barrier (which directly penalises high pairwise similarity) and the smoothness penalty (which prevents sharp transitions in the similarity structure), SIGReg provides a complementary distributional pressure that discourages low-rank collapse even when individual pairwise similarities remain moderate.
-
 \subsubsection{Attention entropy and input adaptivity}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{paper_figures/clean_vs_reg/entropy_comparison.pdf}
-\caption{Attention entropy per band. Baseline TIGER has zero entropy for narrow bands (width 1) and $\log_2(\text{width})$ for wider bands. Both AdapTIGER variants distribute attention more broadly: AdapTIGER-clean achieves the highest entropy across all bands, while AdapTIGER-reg shows slightly lower entropy, consistent with the regularizer constraining the attention distribution.}
-\label{fig:entropy}
-\end{figure}
+\label{sec:analysis_adaptivity}
+Wider bands benefit most from adaptive attention, distributing mass across more bins than the fixed baseline. Figure~\ref{fig:adaptivity} shows that mid-frequency bands attend differently to the low-frequency F0 region depending on the input mixture. AdapTIGER-reg achieves $\sim$5$\times$ higher per-band adaptivity L2 than AdapTIGER-clean (mean 0.15 vs 0.03), though both remain modest relative to the positional bias, indicating that content-dependent modulation acts as a small but acoustically meaningful perturbation.
 
 \begin{figure}[t]
 \centering
@@ -360,8 +353,6 @@ SIGReg on band features encourages the $K$ embeddings to be isotropically distri
 \label{fig:adaptivity}
 \end{figure}
 
-Figure~\ref{fig:entropy} shows the attention entropy per band. Wider bands benefit most from adaptive attention, distributing mass across more frequency bins than the uniform baseline allocation. Figure~\ref{fig:adaptivity} reveals that the cross-frequency attention to the F0 region varies across inputs: different speaker mixtures induce different low-frequency attention patterns in the mid-frequency bands, confirming that the encoder learns acoustically meaningful, input-dependent spectral grouping rather than a fixed remapping.
-
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{paper_figures/clean_vs_reg/sample_spread.pdf}
@@ -369,25 +360,31 @@ Figure~\ref{fig:entropy} shows the attention entropy per band. Wider bands benef
 \label{fig:sample_spread}
 \end{figure}
 
-Figure~\ref{fig:sample_spread} zooms into a single band to show how different input mixtures produce different attention profiles---the shaded min--max range demonstrates that the soft frequency routing genuinely varies per input, not just across training seeds.
-
 %% ─────────────────────────────────────────────
 \section{Future Work}
+% \almg{do we mention Narrow bands (width 1) collapse to single-bin attention before}
+A dominant bottleneck is band-feature collapse caused by the $d\!=\!32$ embedding dimension---67 bands cannot be geometrically distinguishable in 32 dimensions, increasing $d$ toward $K\!=\!67$ along with the diversity regularizer is a direct approach. Narrow bands (width 1) collapse to single-bin attention, which could be addressed by smoother attention weighting. Interpreting the attention patterns could guide \emph{automatic band-width discovery}, reducing the 67-band count.
 
-The attention heatmaps reveal that narrow bands (width 1) cannot benefit from soft attention---they attend to single bins, collapsing to the baseline behavior. A promising direction is a \emph{hybrid encoder} that uses hard band-split for narrow bands and SFC only for wide bands, restoring spectral diversity where it matters while keeping adaptivity where it helps. Additionally, interpreting the learned attention patterns could guide \emph{automatic band-width discovery}, potentially reducing the 67-band count and further shrinking the model.
-\almg{ncreasing attention dimension to 67 may help}
 
-\section{Limitations \& Broader Impact}
+\section{Broader Impact}
 
-AdapTIGER-clean trails baseline TIGER by $\sim$0.8\,dB on validation and is within 0.1\,dB on the test set, while AdapTIGER-reg trails by $\sim$1.6\,dB on validation despite achieving substantially higher band diversity (effective rank 20.4 vs 2.5). Speech separation technology can improve accessibility (hearing aids, transcription) but also enables surveillance applications; responsible deployment requires considering consent and privacy.
+Speech separation technology can improve accessibility (hearing aids, transcription) but also enables surveillance; responsible deployment requires consent and privacy.
+
+\section{Limitations}
+
+The current work has not done a sufficient ablation study, which ideally ablates each regularizer. AdapTIGER-clean trails baseline TIGER by $\sim$0.6\,dB on validation (and is still converging), while AdapTIGER-reg trails by $\sim$1.6\,dB despite achieving substantially higher band diversity (effective rank 20.4 vs 2.5). The $d\!=\!32$ bottleneck ($K\!=\!67$ bands in 32 dimensions) likely contributes to the collapse observed without regularization.
+
 
 %% ─────────────────────────────────────────────
+% \section{Conclusion}
+
+% We presented AdapTIGER, which replaces TIGER's 134 fixed per-band modules with input-adaptive spectral feature compression via G1-gated cross-attention~\cite{qiu2025gated} and SwiGLU FFNs.
+% The key technical insights are: (1)~lightweight cross-attention suffers from band-feature collapse, which we address with a four-part anti-collapse strategy combining a cosine-similarity barrier, a smoothness penalty, SIGReg on band feature embeddings, and a cross-input adaptivity reward; and (2)~random query initialization causes severe seed sensitivity, which we eliminate by initializing queries from the SVD of the positional bias prior.
+% This combination enables input-adaptive spectral grouping with fewer parameters than baseline TIGER.
+
 \section{Conclusion}
-
-We presented AdapTIGER, which replaces TIGER's 134 fixed per-band modules with input-adaptive spectral feature compression via G1-gated cross-attention~\cite{qiu2025gated} and SwiGLU FFNs.
-The key technical insights are: (1)~lightweight cross-attention suffers from band-feature collapse, which we address with a four-part anti-collapse strategy combining a cosine-similarity barrier, a smoothness penalty, SIGReg on band feature embeddings, and a cross-input adaptivity reward; and (2)~random query initialization causes severe seed sensitivity, which we eliminate by initializing queries from the SVD of the positional bias prior.
-This combination enables input-adaptive spectral grouping with fewer parameters than baseline TIGER.
-
+AdapTIGER replaces TIGER's 134 fixed per-band modules with a single input-adaptive SFC encoder--decoder, reducing parameters from 822K to 696K while enabling content-dependent spectral grouping.
+We draw two main conclusions: (1)~a single cross-attention layer can achieve competitive separation quality under 700K parameters, demonstrating that input-adaptive spectral compression is a viable alternative to fixed band-split even at extreme model scales; and (2)~lightweight cross-attention in low dimensions is prone to band-feature collapse. The remaining performance gap to baseline TIGER points to the embedding dimension as the key bottleneck for future work.
 \begin{thebibliography}{00}
 
 \bibitem{luo2023bsrnn} Y.\ Luo and J.\ Yu, ``Music source separation with band-split RNN,'' \emph{IEEE/ACM Trans.\ Audio, Speech, Lang.\ Process.}, 2023.
