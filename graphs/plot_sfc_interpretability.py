@@ -201,23 +201,15 @@ def compute_attention_weights(model, audio=None):
         spec_RI = torch.randn(1, 2, enc.n_freq, 100)
 
     B, _, Fr, T = spec_RI.shape
-    # Match encoder forward: (B*T, 2, F) → Conv1d → (B*T, F, d_inner)
-    x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
-    x = enc.input_proj(x)
-    x = x.transpose(1, 2)  # (B*T, F, d_inner)
+    # Match encoder forward: Conv2d → permute → RMSNorm → cross-attention
+    x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
+    x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)  # (B*T, F, d_inner)
+    x = enc.input_norm(x)
 
-    # Manually compute attention weights
-    attn = enc.attn
-    queries = enc.queries.unsqueeze(0).expand(B * T, -1, -1)
-    q = attn.q_proj(queries).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-    k = attn.k_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-
-    # Attention scores with position bias
-    scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
-    qk_std = scores.std()
-    bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
-    scores = scores + enc.pos_bias * bias_scale  # (B*T, n_heads, K, F)
-    weights = torch.softmax(scores, dim=-1)  # (B*T, n_heads, K, F)
+    # Use the attention module's built-in return_weights path
+    pos_bias = enc.pos_bias * enc._pos_bias_scale()
+    _, weights = enc.attn(x, enc.queries, pos_bias, return_weights=True)
+    # weights: (B*T, n_heads, K, F)
 
     # Average over time frames and heads
     avg_weights = weights.mean(dim=(0, 1))  # (K, F)
@@ -233,18 +225,12 @@ def compute_per_sample_weights(model, test_dir, n_samples=50):
         with torch.no_grad():
             spec_RI = audio_to_spec_RI(model, wav)
             B, _, Fr, T = spec_RI.shape
-            x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
-            x = enc.input_proj(x)
-            x = x.transpose(1, 2)  # (B*T, F, d_inner)
-            attn = enc.attn
-            queries = enc.queries.unsqueeze(0).expand(B * T, -1, -1)
-            q = attn.q_proj(queries).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-            k = attn.k_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-            scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
-            qk_std = scores.std()
-            bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
-            scores = scores + enc.pos_bias * bias_scale
-            w = torch.softmax(scores, dim=-1).mean(dim=(0, 1))  # (K, F)
+            x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
+            x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
+            x = enc.input_norm(x)
+            pos_bias = enc.pos_bias * enc._pos_bias_scale()
+            _, weights = enc.attn(x, enc.queries, pos_bias, return_weights=True)
+            w = weights.mean(dim=(0, 1))  # (K, F)
             all_weights.append(w.numpy())
     return np.stack(all_weights)
 
@@ -624,24 +610,13 @@ def compute_band_features(model, test_dir, n_samples=20):
         with torch.no_grad():
             spec_RI = audio_to_spec_RI(model, wav)
             B, _, Fr, T = spec_RI.shape
-            x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
-            x = enc.input_proj(x)
-            x = x.transpose(1, 2)  # (B*T, F, d_inner)
-            attn = enc.attn
-            queries = enc.queries.unsqueeze(0).expand(B * T, -1, -1)
-            q = attn.q_proj(queries).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-            k = attn.k_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-            v = attn.v_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-            scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
-            qk_std = scores.std()
-            bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
-            scores = scores + enc.pos_bias * bias_scale
-            w = torch.softmax(scores, dim=-1)
-            out = torch.matmul(w, v).transpose(1, 2).reshape(B * T, -1, attn.n_heads * attn.d_head)
-            out = attn.out_proj(out)  # (B*T, K, d_inner)
-            # Apply SwiGLU FFN with residual if present
-            if hasattr(enc, 'ffn'):
-                out = enc.ffn(out) + out
+            # Match encoder forward: Conv2d → permute → RMSNorm → cross-attention + FFN
+            x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
+            x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
+            x = enc.input_norm(x)
+            pos_bias = enc.pos_bias * enc._pos_bias_scale()
+            out = enc.attn(x, enc.queries, pos_bias)  # (B*T, K, d_inner)
+            out = enc.ffn(out) + out
             # Average over time frames
             feat = out.mean(dim=0).numpy()  # (K, d_inner)
             all_feats.append(feat)
@@ -971,20 +946,12 @@ def compute_per_frame_attention(model, audio):
         log_mag = torch.log10(magnitude.squeeze(0) + 1e-8)  # (F, T)
 
         # Attention weights per frame
-        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
-        x = enc.input_proj(x)
-        x = x.transpose(1, 2)  # (B*T, F, d_inner)
-
-        attn = enc.attn
-        queries = enc.queries.unsqueeze(0).expand(B * T, -1, -1)
-        q = attn.q_proj(queries).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-        k = attn.k_proj(x).view(B * T, -1, attn.n_heads, attn.d_head).transpose(1, 2)
-
-        scores = torch.matmul(q, k.transpose(-2, -1)) / (attn.d_head ** 0.5)
-        qk_std = scores.std()
-        bias_scale = qk_std / (enc.pos_bias.std() + 1e-6)
-        scores = scores + enc.pos_bias * bias_scale
-        weights = torch.softmax(scores, dim=-1)  # (B*T, H, K, F)
+        x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
+        x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
+        x = enc.input_norm(x)
+        pos_bias = enc.pos_bias * enc._pos_bias_scale()
+        _, weights = enc.attn(x, enc.queries, pos_bias, return_weights=True)
+        # weights: (B*T, H, K, F)
 
         # Reshape to (T, H, K, F) since B=1
         weights = weights.view(T, attn.n_heads, -1, Fr)

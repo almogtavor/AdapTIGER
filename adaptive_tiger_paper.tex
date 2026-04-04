@@ -119,12 +119,12 @@ Training uses permutation-invariant training (PIT)~\cite{kolbaek2017pit} with ne
 
 We replace the 67 per-band GroupNorm+Conv1d modules with a single cross-attention encoder, adapted from SFC~\cite{saijo2026sfc}.
 
-Following SFC~\cite{saijo2026sfc}, given the input spectrogram $\mathbf{X} \in \mathbb{R}^{2 \times F \times T}$ (real and imaginary parts, $T$ = number of time frames), we first extract per-bin features independently at each frame via a small convolutional network along the frequency axis:
+Following SFC~\cite{saijo2026sfc}, given the input spectrogram $\mathbf{X} \in \mathbb{R}^{2 \times F \times T}$ (real and imaginary parts, $T$ = number of time frames), we first extract per-bin features via a 2D convolution with RMSNorm:
 \begin{equation}
-    \tilde{\mathbf{Z}}^{\mathcal{E}} = \text{GroupNorm}\!\big(\text{Conv1d}\!\big(\text{GELU}\!\big(\text{Conv1d}(\mathbf{X})\big)\big)\big) \in \mathbb{R}^{d \times F}
+    \tilde{\mathbf{Z}}^{\mathcal{E}} = \text{RMSNorm}\!\big(\text{Conv2d}(\mathbf{X})\big) \in \mathbb{R}^{d \times F \times T}
     \label{eq:input_proj}
 \end{equation}
-where $d$ is a small inner dimension. These features serve as keys and values for cross-attention.
+where $d$ is a small inner dimension. The Conv2d kernel ($3 \times 3$) captures local context across both frequency and time, but the subsequent cross-attention is applied independently per frame~\cite{saijo2026sfc}. These features serve as keys and values for cross-attention.
 
 A set of $K=67$ learnable \emph{band query embeddings} $\mathbf{Q}^{\mathcal{E}} \in \mathbb{R}^{K \times d}$ (with $d=32$ and $H=2$ attention heads) attend to the $F=321$ frequency keys via multi-head cross-attention with positional bias, followed by a SwiGLU FFN~\cite{shazeer2020glu} with residual connection---both as proposed by SFC~\cite{saijo2026sfc}. We augment the cross-attention with G1 gating~\cite{qiu2025gated} (Section~\ref{sec:g1_gate}):
 \begin{align}
@@ -334,7 +334,7 @@ TF-GridNet~\cite{wang2023tf} processes the full T-F grid without explicit band s
 
 \textbf{Spectral Feature Compression.}
 Saijo and Bando~\cite{saijo2026sfc} proposed SFC, which replaces fixed band-split processing with cross-attention between learnable band queries and input-dependent frequency keys, followed by SwiGLU FFNs.
-We adapt SFC to TIGER's lightweight setting with Conv1d preprocessing and a single attention layer plus SwiGLU FFN per encoder/decoder.
+We adapt SFC to TIGER's lightweight setting with Conv2d preprocessing and a single attention layer plus SwiGLU FFN per encoder/decoder.
 
 \textbf{Gated attention.}
 Qiu et al.~\cite{qiu2025gated} introduced G1 gating for Transformer attention, where a per-head sigmoid gate applied after the scaled dot-product attention output breaks the $\mathbf{W}_V\mathbf{W}_O$ low-rank bottleneck. We adopt G1 gating in our cross-attention layers to overcome the severe rank-$d_h$ constraint in our lightweight setting ($d_h\!=\!16$).
