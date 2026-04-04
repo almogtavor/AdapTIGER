@@ -76,12 +76,12 @@ AdapTIGER keeps the same 67 sub-bands, but replaces the rigid per-band averaging
 Spectral Feature Compression (SFC)~\cite{saijo2026sfc} addresses both issues for general source separation by replacing fixed per-band processing with cross-attention between learnable band queries and frequency-bin keys derived from the input.
 However, integrating SFC into a lightweight model like TIGER presents a challenge not encountered in larger architectures: with limited embedding dimensions, key representations tend to \emph{collapse}---producing nearly identical attention patterns regardless of input content.
 
-We draw inspiration from recent work on anti-collapse regularization in self-supervised world models~\cite{maes2025lewm}, which uses the \emph{SIGReg} (Sketched-Isotropic-Gaussian Regularizer) to prevent representation collapse by enforcing distributional diversity via random projections.
+We draw inspiration from a recent work "LeWorldModel" on anti-collapse regularization in self-supervised world models~\cite{maes2025lewm}, which uses the \emph{SIGReg} (Sketched-Isotropic-Gaussian Regularizer) to prevent representation collapse by enforcing distributional diversity via random projections.
 
 Our contributions:
 \begin{enumerate}
-    \item \textbf{AdapTIGER architecture}: we integrate SFC~\cite{saijo2026sfc} into TIGER, replacing 67 separate encoder modules and 67 separate decoder modules with two cross-attention layers augmented with G1 gating~\cite{qiu2025gated}. The cross-attention and SwiGLU FFN follow the SFC design; our additions are G1 gating and SVD query initialization.
-    \item \textbf{Three-part anti-collapse regularization}: a cosine-similarity barrier that caps pairwise band similarity, a smoothness penalty that prevents sharp jumps in the band-similarity matrix, and a relation-aware SIGReg~\cite{maes2025lewm} diversity term on post-FFN band representations.
+    \item \textbf{AdapTIGER architecture}: we integrate SFC~\cite{saijo2026sfc} into TIGER, replacing separate 67 encoder modules and 67 decoder modules with two cross-attention layers augmented with a gate (inspired by G1 gated attention)~\cite{qiu2025gated}. The cross-attention follows the SFC design; our additions are G1 gating and SVD query initialization.
+    \item \textbf{Four-part anti-collapse regularization}: motivated by empirical interpretability, we introduce AdapTIGER-Reg, a regularized variant with a cosine-similarity barrier that caps pairwise band similarity, a smoothness penalty that prevents sharp jumps in the band-similarity matrix, a relation-aware SIGReg~\cite{maes2025lewm} diversity term on post-FFN band representations, and an adaptivity reward that encourages attention signatures to vary across inputs.
     \item \textbf{SVD query initialization}: we initialize the learnable band queries from the singular value decomposition of the positional bias prior, providing a deterministic, structurally informed starting point that eliminates training instability across random seeds.
 \end{enumerate}
 
@@ -259,7 +259,7 @@ We compare the following configurations (all trained with 3 seeds and averaged):
 \begin{itemize}
     \item \textbf{Baseline TIGER}: Original TIGER with 67 fixed per-band encoder and decoder modules.
     \item \textbf{AdapTIGER-clean}: SFC encoder/decoder with $d\!=\!32$, $H\!=\!2$ heads, G1-gated cross-attention, and SVD query initialization. Trained with separation loss only---no auxiliary regularizers.
-    \item \textbf{AdapTIGER-reg}: Same architecture as AdapTIGER-clean, plus the three-part anti-collapse regularization (log-barrier, smoothness, Gram-row SIGReg) and cross-input adaptivity reward. This variant was motivated by interpretability analysis during experimentation, which revealed that the shared cross-attention tends toward band-feature collapse without explicit diversity pressure (Section~\ref{sec:analysis}).
+    \item \textbf{AdapTIGER-reg}: Same architecture as AdapTIGER-clean, plus a four-part anti-collapse regularization suite: a cosine-similarity log-barrier, a smoothness penalty, a Gram-row SIGReg diversity term, and a cross-input adaptivity reward. This variant was motivated by interpretability analysis during experimentation, which revealed that the shared cross-attention tends toward band-feature collapse without explicit diversity pressure (Section~\ref{sec:analysis}).
 \end{itemize}
 
 \subsection{Results}
@@ -356,7 +356,7 @@ AdapTIGER-clean trails baseline TIGER by $\sim$0.8\,dB on validation and is with
 \section{Conclusion}
 
 We presented AdapTIGER, which replaces TIGER's 134 fixed per-band modules with input-adaptive spectral feature compression via G1-gated cross-attention~\cite{qiu2025gated} and SwiGLU FFNs.
-The key technical insights are: (1)~lightweight cross-attention suffers from band-feature collapse, which we address with a three-part anti-collapse strategy combining a cosine-similarity barrier, a smoothness penalty, and relation-aware SIGReg; and (2)~random query initialization causes severe seed sensitivity, which we eliminate by initializing queries from the SVD of the positional bias prior.
+The key technical insights are: (1)~lightweight cross-attention suffers from band-feature collapse, which we address with a four-part anti-collapse strategy combining a cosine-similarity barrier, a smoothness penalty, relation-aware SIGReg, and a cross-input adaptivity reward; and (2)~random query initialization causes severe seed sensitivity, which we eliminate by initializing queries from the SVD of the positional bias prior.
 This combination enables input-adaptive spectral grouping with fewer parameters than baseline TIGER.
 
 \begin{thebibliography}{00}

@@ -78,7 +78,7 @@ SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 CLEAN_INFO = {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml"}
 CLEAN_SEEDS = [
     {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml", "log_jobs": [219484]},
-    {"label": "clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-220347", "config": "tiger-sfc-clean-v2-seed1338.yml", "log_jobs": [220347]},
+    {"label": "clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-221252", "config": "tiger-sfc-clean-v2-seed1338.yml", "log_jobs": [221252]},
 ]
 CLEAN_COLOR = "#7C3AED"
 
@@ -246,8 +246,9 @@ def build_baseline_band_assignment(band_widths, n_freq):
     return assignment
 
 
-def plot_fixed_vs_adaptive_row(baseline_assignment, seed_attn, band_widths, epochs, output_path):
-    """Baseline fixed routing vs three adaptive SFC seeds on one input.
+def plot_fixed_vs_adaptive_row(baseline_assignment, seed_attn, band_widths, epochs, output_path,
+                               extra_panels=None):
+    """Baseline fixed routing vs adaptive SFC seeds (+ optional extra panels) on one input.
 
     Top row shows raw averaged attention mass.
     Bottom row rescales each query row to [0, 1] and marks the argmax bin,
@@ -259,17 +260,21 @@ def plot_fixed_vs_adaptive_row(baseline_assignment, seed_attn, band_widths, epoc
         denom = np.maximum(matrix.max(axis=1, keepdims=True), 1e-8)
         return matrix / denom
 
-    fig = plt.figure(figsize=(23, 10))
-    gs = fig.add_gridspec(
-        2, 5, width_ratios=[1, 1, 1, 1, 0.05], hspace=0.18, wspace=0.18
-    )
-    axes_top = [fig.add_subplot(gs[0, i]) for i in range(4)]
-    axes_bottom = [fig.add_subplot(gs[1, i]) for i in range(4)]
-    cax_top = fig.add_subplot(gs[0, 4])
-    cax_bottom = fig.add_subplot(gs[1, 4])
     panels = [("Baseline TIGER\nfixed band routing", baseline_assignment)]
     for idx, attn in enumerate(seed_attn):
         panels.append((f"{SFC_SEEDS[idx]['label']} @ ep{epochs[idx]}", attn))
+    if extra_panels:
+        panels.extend(extra_panels)
+
+    n_panels = len(panels)
+    fig = plt.figure(figsize=(5.5 * n_panels + 1, 10))
+    gs = fig.add_gridspec(
+        2, n_panels + 1, width_ratios=[1] * n_panels + [0.05], hspace=0.18, wspace=0.18
+    )
+    axes_top = [fig.add_subplot(gs[0, i]) for i in range(n_panels)]
+    axes_bottom = [fig.add_subplot(gs[1, i]) for i in range(n_panels)]
+    cax_top = fig.add_subplot(gs[0, n_panels])
+    cax_bottom = fig.add_subplot(gs[1, n_panels])
 
     vmax = max([1.0] + [float(np.max(attn)) for attn in seed_attn])
     cmap = LinearSegmentedColormap.from_list(
@@ -759,8 +764,10 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path,
             fontweight="bold",
         )
 
-    fig.colorbar(top_im, ax=axes[0, :].ravel().tolist(), shrink=0.82, anchor=(0.0, 1.0), label="Cosine similarity")
-    fig.colorbar(bottom_im, ax=axes[1, :].ravel().tolist(), shrink=0.82, anchor=(0.0, 0.0), label="Cosine similarity")
+    plt.tight_layout()
+    fig.subplots_adjust(hspace=0.45, right=0.92)
+    fig.colorbar(top_im, ax=axes[0, :].ravel().tolist(), shrink=0.82, pad=0.02, label="Cosine similarity")
+    fig.colorbar(bottom_im, ax=axes[1, :].ravel().tolist(), shrink=0.82, pad=0.02, label="Cosine similarity")
     fig.suptitle(
         "Band Feature Diversity: Within-Sample vs Dataset-Average Similarity\n"
         "Top row matches the training-time collapse objective; bottom row shows harsher prototype similarity after averaging across samples.\n"
@@ -769,8 +776,6 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path,
         fontweight="bold",
         y=1.01,
     )
-    plt.tight_layout()
-    fig.subplots_adjust(hspace=0.45)
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
     plt.savefig(pdf_path, bbox_inches="tight")
@@ -954,7 +959,7 @@ def compute_per_frame_attention(model, audio):
         # weights: (B*T, H, K, F)
 
         # Reshape to (T, H, K, F) since B=1
-        weights = weights.view(T, attn.n_heads, -1, Fr)
+        weights = weights.view(T, enc.attn.n_heads, -1, Fr)
 
         # Attention spectrogram: average over heads and bands -> (T, F)
         attn_spec = weights.mean(dim=(1, 2))
@@ -1233,9 +1238,22 @@ def main():
 
     print("Generating fixed-vs-adaptive row...")
     baseline_assignment = build_baseline_band_assignment(band_widths, all_attn.shape[-1])
+    # Load clean models for extra panels
+    clean_extra_panels = []
+    for clean_seed in CLEAN_SEEDS:
+        clean_ckpt_dir = resolve_checkpoint_dir(clean_seed)
+        clean_config = os.path.join(ROOT, "configs", clean_seed["config"])
+        for ckpt_name in ["best_model.pth", "last.ckpt"]:
+            if os.path.isfile(os.path.join(clean_ckpt_dir, ckpt_name)):
+                print(f"  Loading {clean_seed['label']} for fixed-vs-adaptive...")
+                clean_model, _, _ = load_model(clean_config, clean_ckpt_dir, ckpt_name)
+                clean_attn, _ = compute_attention_weights(clean_model, audio)
+                clean_extra_panels.append((clean_seed["label"], clean_attn))
+                break
     plot_fixed_vs_adaptive_row(
         baseline_assignment, list(all_attn), band_widths, epochs,
         os.path.join(OUTPUT_DIR, "sfc_fixed_vs_adaptive_row.png"),
+        extra_panels=clean_extra_panels,
     )
 
     # Chart 2: input-adaptivity (50 samples x 3 seeds)
@@ -1261,17 +1279,18 @@ def main():
     print("  baseline...")
     baseline_feats = compute_baseline_band_features(TEST_DIR, n_samples=20)
 
-    # Load clean AdapTIGER if checkpoint exists
+    # Load all clean AdapTIGER seeds if checkpoints exist
     extra_datasets = []
-    clean_ckpt_dir = resolve_checkpoint_dir(CLEAN_INFO)
-    clean_config = os.path.join(ROOT, "configs", CLEAN_INFO["config"])
-    for ckpt_name in ["best_model.pth", "last.ckpt"]:
-        if os.path.isfile(os.path.join(clean_ckpt_dir, ckpt_name)):
-            print(f"  {CLEAN_INFO['label']} ({ckpt_name})...")
-            clean_model, _, _ = load_model(clean_config, clean_ckpt_dir, ckpt_name)
-            clean_feats = compute_band_features(clean_model, TEST_DIR, n_samples=20)
-            extra_datasets.append((CLEAN_INFO["label"], clean_feats))
-            break
+    for clean_seed in CLEAN_SEEDS:
+        clean_ckpt_dir = resolve_checkpoint_dir(clean_seed)
+        clean_config = os.path.join(ROOT, "configs", clean_seed["config"])
+        for ckpt_name in ["best_model.pth", "last.ckpt"]:
+            if os.path.isfile(os.path.join(clean_ckpt_dir, ckpt_name)):
+                print(f"  {clean_seed['label']} ({ckpt_name})...")
+                clean_model, _, _ = load_model(clean_config, clean_ckpt_dir, ckpt_name)
+                clean_feats = compute_band_features(clean_model, TEST_DIR, n_samples=20)
+                extra_datasets.append((clean_seed["label"], clean_feats))
+                break
 
     print("Generating Chart 3: Band cosine similarity...")
     plot_chart3_cosine_similarity(

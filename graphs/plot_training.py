@@ -400,8 +400,10 @@ def plot_training_curves(output_path=TRAINING_OUTPUT):
         val = [data[epoch][1] for epoch in epochs]
 
         max_epoch = max(epochs)
+        best_train = min(train)
         best_val = min(val)
-        suffix = f" (ep {max_epoch}, val {best_val:.1f})"
+        train_suffix = f" (ep {max_epoch}, train {best_train:.1f})"
+        val_suffix = f" (ep {max_epoch}, val {best_val:.1f})"
 
         ax1.plot(
             epochs,
@@ -409,7 +411,7 @@ def plot_training_curves(output_path=TRAINING_OUTPUT):
             color=exp["color"],
             marker=exp["marker"],
             markersize=4,
-            label=exp["label"] + suffix,
+            label=exp["label"] + train_suffix,
             linewidth=2,
             alpha=0.85,
         )
@@ -419,7 +421,7 @@ def plot_training_curves(output_path=TRAINING_OUTPUT):
             color=exp["color"],
             marker=exp["marker"],
             markersize=4,
-            label=exp["label"] + suffix,
+            label=exp["label"] + val_suffix,
             linewidth=2,
             alpha=0.85,
         )
@@ -722,8 +724,10 @@ def plot_separation_loss_curves(output_path=SEP_LOSS_OUTPUT):
         val = [data[epoch][1] for epoch in epochs]
 
         max_epoch = max(epochs)
+        best_train = min(train)
         best_val = min(val)
-        suffix = f" (ep {max_epoch}, val {best_val:.1f})"
+        train_suffix = f" (ep {max_epoch}, train {best_train:.1f})"
+        val_suffix = f" (ep {max_epoch}, val {best_val:.1f})"
 
         ax1.plot(
             epochs,
@@ -731,7 +735,7 @@ def plot_separation_loss_curves(output_path=SEP_LOSS_OUTPUT):
             color=exp["color"],
             marker=exp["marker"],
             markersize=4,
-            label=exp["label"] + suffix,
+            label=exp["label"] + train_suffix,
             linewidth=2,
             alpha=0.85,
         )
@@ -741,7 +745,7 @@ def plot_separation_loss_curves(output_path=SEP_LOSS_OUTPUT):
             color=exp["color"],
             marker=exp["marker"],
             markersize=4,
-            label=exp["label"] + suffix,
+            label=exp["label"] + val_suffix,
             linewidth=2,
             alpha=0.85,
         )
