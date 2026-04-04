@@ -186,10 +186,14 @@ class SFCEncoder(nn.Module):
         self.pos_bias_scale_end = float(pos_bias_scale_end)
         self.pos_bias_scale_epochs = int(pos_bias_scale_epochs)
 
-        # Conv2d feature extractor: following SFC paper Eq. 38-39.
-        # Conv2d(2, d, k=3, p=1) over (F, T) captures local freq-time context.
-        self.input_conv = nn.Conv2d(2, d_inner, kernel_size=3, padding=1)
-        self.input_norm = RMSNorm(d_inner)
+        # Conv1d feature extractor: creates input-dependent features per freq bin.
+        # Paper uses Conv2D; we use Conv1d along frequency (equivalent per-frame).
+        self.input_proj = nn.Sequential(
+            nn.Conv1d(2, d_inner, kernel_size=3, padding=1),
+            nn.GELU(),
+            nn.Conv1d(d_inner, d_inner, kernel_size=3, padding=1),
+            RMSNorm1d(d_inner),
+        )
         # Cross-attention: 67 queries attend to 321 frequency keys/values
         self.attn = LightCrossAttention(d_inner, n_heads, gated=gated_attention)
         # SwiGLU FFN with residual (SFC paper Eq. 91)
@@ -306,11 +310,12 @@ class SFCEncoder(nn.Module):
             features: (B, K, d_model, T)
         """
         B, _, Fr, T = spec_RI.shape
-        # Conv2d over (F, T): (B, 2, F, T) → (B, d_inner, F, T)
-        x = self.input_conv(spec_RI)
-        # (B, d_inner, F, T) → (B*T, F, d_inner) for cross-attention
-        x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, self.d_inner)
-        x = self.input_norm(x)
+        # (B, 2, F, T) → (B*T, 2, F) for Conv1d along frequency
+        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
+        # Conv1d feature extraction: (B*T, 2, F) → (B*T, d_inner, F)
+        x = self.input_proj(x)
+        # (B*T, d_inner, F) → (B*T, F, d_inner)
+        x = x.transpose(1, 2)
         self._sigreg_loss = None
         self._band_sigreg_loss = None
         self._band_collapse_loss = None

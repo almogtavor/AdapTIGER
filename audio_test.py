@@ -210,7 +210,7 @@ def _append_table_row(table_path, row_dict):
 # Main
 # ---------------------------------------------------------------------------
 
-def main(config, use_wandb: bool = False):
+def main(config, use_wandb: bool = False, split: str = None):
     conf = config["train_conf"]
     exp_name = conf["exp"]["exp_name"]
     exp_dir = os.path.join(os.getcwd(), "Experiments", "checkpoint", exp_name)
@@ -258,21 +258,25 @@ def main(config, use_wandb: bool = False):
             config=conf,
         )
 
-    # ── Evaluate test set ──
-    print("\n=== Evaluating TEST set ===")
-    test_metrics = _evaluate_split(
-        model, test_set, device, "test",
-        os.path.join(per_sample_dir, "metrics_test.csv"),
-    )
-    test_results = _metrics_to_dict(test_metrics)
+    # ── Evaluate requested splits ──
+    test_results = None
+    val_results = None
 
-    # ── Evaluate validation set ──
-    print("\n=== Evaluating VALIDATION set ===")
-    val_metrics = _evaluate_split(
-        model, val_set, device, "val",
-        os.path.join(per_sample_dir, "metrics_val.csv"),
-    )
-    val_results = _metrics_to_dict(val_metrics)
+    if split is None or split == "test":
+        print("\n=== Evaluating TEST set ===")
+        test_metrics = _evaluate_split(
+            model, test_set, device, "test",
+            os.path.join(per_sample_dir, "metrics_test.csv"),
+        )
+        test_results = _metrics_to_dict(test_metrics)
+
+    if split is None or split == "val":
+        print("\n=== Evaluating VALIDATION set ===")
+        val_metrics = _evaluate_split(
+            model, val_set, device, "val",
+            os.path.join(per_sample_dir, "metrics_val.csv"),
+        )
+        val_results = _metrics_to_dict(val_metrics)
 
     # ── Collect training metadata ──
     log_meta = _parse_training_log(exp_name)
@@ -325,18 +329,21 @@ def main(config, use_wandb: bool = False):
     }
 
     # ── Write table rows ──
-    test_row = {**common_cols, **{f"test_{k}": v for k, v in test_results.items()}}
-    val_row = {**common_cols, **{f"val_{k}": v for k, v in val_results.items()}}
-
-    _append_table_row("results/table_test.csv", test_row)
-    _append_table_row("results/table_validation.csv", val_row)
+    if test_results is not None:
+        test_row = {**common_cols, **{f"test_{k}": v for k, v in test_results.items()}}
+        _append_table_row("results/table_test.csv", test_row)
+    if val_results is not None:
+        val_row = {**common_cols, **{f"val_{k}": v for k, v in val_results.items()}}
+        _append_table_row("results/table_validation.csv", val_row)
 
     # ── Print summary ──
     print("\n=== Final Results ===")
-    print(f"  TEST  - SI-SDRi: {test_results['si_sdri']:.2f} +/- {test_results['si_sdri_std']:.2f} dB  |  SDRi: {test_results['sdri']:.2f} +/- {test_results['sdri_std']:.2f} dB")
-    print(f"  VAL   - SI-SDRi: {val_results['si_sdri']:.2f} +/- {val_results['si_sdri_std']:.2f} dB  |  SDRi: {val_results['sdri']:.2f} +/- {val_results['sdri_std']:.2f} dB")
+    if test_results is not None:
+        print(f"  TEST  - SI-SDRi: {test_results['si_sdri']:.2f} +/- {test_results['si_sdri_std']:.2f} dB  |  SDRi: {test_results['sdri']:.2f} +/- {test_results['sdri_std']:.2f} dB")
+    if val_results is not None:
+        print(f"  VAL   - SI-SDRi: {val_results['si_sdri']:.2f} +/- {val_results['si_sdri_std']:.2f} dB  |  SDRi: {val_results['sdri']:.2f} +/- {val_results['sdri_std']:.2f} dB")
     print(f"  Params: {n_params:,}  |  Checkpoint: {ckpt_size_mb:.1f} MB" if ckpt_size_mb else f"  Params: {n_params:,}")
-    print(f"  Table rows appended to results/table_test.csv and results/table_validation.csv")
+    print(f"  Table rows updated in results/")
 
     # ── Log to W&B ──
     if wandb_run is not None:
@@ -374,6 +381,12 @@ if __name__ == "__main__":
         default=None,
         help="Override exp_name (e.g. TIGER-EchoSet-8GPU-156483) to evaluate a specific run",
     )
+    parser.add_argument(
+        "--split",
+        default=None,
+        choices=["test", "val"],
+        help="Evaluate only one split instead of both",
+    )
     args = parser.parse_args()
 
     with open(args.conf_dir) as f:
@@ -384,4 +397,4 @@ if __name__ == "__main__":
 
     config = {"train_conf": train_conf}
     config["train_conf"].setdefault("main_args", {})
-    main(config, use_wandb=args.wandb)
+    main(config, use_wandb=args.wandb, split=args.split)

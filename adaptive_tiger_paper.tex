@@ -327,10 +327,11 @@ random seeds. Legend entries show the final epoch and loss value at early stoppi
 
 \subsubsection{Training stability and separation quality}
 Figure~\ref{fig:convergence} shows training and validation loss curves.
-The baseline reaches 13.09\,dB test SI-SDRi (best seed), while AdapTIGER-clean achieves 11.41\,dB and AdapTIGER-reg 10.75\,dB.
+The baseline reaches 13.14\,dB test SI-SDRi (best seed), while AdapTIGER-clean achieves 11.45\,dB and AdapTIGER-reg 10.79\,dB---a gap of 1.7--2.4\,dB.
 This gap reflects the cost of replacing 67 independent per-band modules with a single shared cross-attention: the shared encoder must learn to distinguish all bands through soft attention, a harder optimisation problem.
 However, both AdapTIGER variants use 15\% fewer parameters (696K vs.\ 822K) and produce genuinely input-adaptive attention patterns (Section~\ref{sec:analysis_adaptivity}), demonstrating that the SFC architecture learns meaningful spectral grouping rather than a fixed remapping.
-Notably, AdapTIGER-clean---trained with separation loss only---outperforms AdapTIGER-reg, suggesting that the auxiliary regularizers, while improving representation diversity, may overconstrain optimisation.
+Notably, AdapTIGER-clean---trained with separation loss only---outperforms AdapTIGER-reg by 0.66\,dB, suggesting that the auxiliary regularizers, while improving representation diversity (effective rank 2.5$\to$20.4), may overconstrain optimisation.
+We note a discrepancy between the training-time validation SI-SDR (Figure~\ref{fig:convergence}) and the offline evaluation SI-SDRi (Table~\ref{tab:results}): the training-time metric is computed via DDP-averaged batch losses during training, while the table reports per-sample offline evaluation on the saved checkpoint, which may correspond to a later epoch than the best training-time loss.
 
 \subsubsection{Representation collapse without regularization}
 Figure~\ref{fig:cosine_similarity} compares pairwise cosine similarity of band features. The baseline's 67 independent modules naturally produce diverse representations, while AdapTIGER-clean without regularization shows substantially higher similarity---particularly for high-frequency bands underrepresented in training data---with effective rank dropping to 2.5/67. Similarity stabilizes at later epochs but remains far above the regularized model, whose log-barrier maintains structured diversity. Despite this feature-level collapse, AdapTIGER-clean still exhibits input-dependent attention variability (Figure~\ref{fig:adaptivity}), suggesting that a separator may not require distinct 67 bands.
@@ -372,7 +373,7 @@ Speech separation technology can improve accessibility (hearing aids, transcript
 
 \section{Limitations}
 
-The current work has not done a sufficient ablation study, which ideally ablates each regularizer. AdapTIGER-clean trails baseline TIGER by $\sim$0.6\,dB on validation (and is still converging), while AdapTIGER-reg trails by $\sim$1.6\,dB despite achieving substantially higher band diversity (effective rank 20.4 vs 2.5). The $d\!=\!32$ bottleneck ($K\!=\!67$ bands in 32 dimensions) likely contributes to the collapse observed without regularization.
+The current work has not done a sufficient ablation study, which ideally ablates each regularizer. AdapTIGER-clean trails baseline TIGER by $\sim$1.7\,dB on test SI-SDRi (13.14 vs 11.45), while AdapTIGER-reg trails by $\sim$2.4\,dB (10.79) despite achieving substantially higher band diversity (effective rank 20.4 vs 2.5). The $d\!=\!32$ bottleneck ($K\!=\!67$ bands in 32 dimensions) likely contributes to the collapse observed without regularization.
 
 
 %% ─────────────────────────────────────────────

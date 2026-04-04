@@ -202,10 +202,15 @@ def compute_attention_weights(model, audio=None):
         spec_RI = torch.randn(1, 2, enc.n_freq, 100)
 
     B, _, Fr, T = spec_RI.shape
-    # Match encoder forward: Conv2d → permute → RMSNorm → cross-attention
-    x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
-    x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)  # (B*T, F, d_inner)
-    x = enc.input_norm(x)
+    # Match encoder forward — handle both old (input_proj/Conv1d) and new (input_conv/Conv2d)
+    if hasattr(enc, 'input_proj'):
+        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)  # (B*T, 2, F)
+        x = enc.input_proj(x)  # (B*T, d_inner, F)
+        x = x.transpose(1, 2)  # (B*T, F, d_inner)
+    else:
+        x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
+        x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)  # (B*T, F, d_inner)
+        x = enc.input_norm(x)
 
     # Use the attention module's built-in return_weights path
     pos_bias = enc.pos_bias * enc._pos_bias_scale()
@@ -226,9 +231,14 @@ def compute_per_sample_weights(model, test_dir, n_samples=50):
         with torch.no_grad():
             spec_RI = audio_to_spec_RI(model, wav)
             B, _, Fr, T = spec_RI.shape
-            x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
-            x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
-            x = enc.input_norm(x)
+            if hasattr(enc, 'input_proj'):
+                x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
+                x = enc.input_proj(x)
+                x = x.transpose(1, 2)  # (B*T, F, d_inner)
+            else:
+                x = enc.input_conv(spec_RI)
+                x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
+                x = enc.input_norm(x)
             pos_bias = enc.pos_bias * enc._pos_bias_scale()
             _, weights = enc.attn(x, enc.queries, pos_bias, return_weights=True)
             w = weights.mean(dim=(0, 1))  # (K, F)
@@ -616,10 +626,15 @@ def compute_band_features(model, test_dir, n_samples=20):
         with torch.no_grad():
             spec_RI = audio_to_spec_RI(model, wav)
             B, _, Fr, T = spec_RI.shape
-            # Match encoder forward: Conv2d → permute → RMSNorm → cross-attention + FFN
-            x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
-            x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
-            x = enc.input_norm(x)
+            # Match encoder forward: input → cross-attention + FFN
+            if hasattr(enc, 'input_proj'):
+                x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
+                x = enc.input_proj(x)
+                x = x.transpose(1, 2)  # (B*T, F, d_inner)
+            else:
+                x = enc.input_conv(spec_RI)
+                x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
+                x = enc.input_norm(x)
             pos_bias = enc.pos_bias * enc._pos_bias_scale()
             out = enc.attn(x, enc.queries, pos_bias)  # (B*T, K, d_inner)
             out = enc.ffn(out) + out
@@ -949,9 +964,14 @@ def compute_per_frame_attention(model, audio):
         log_mag = torch.log10(magnitude.squeeze(0) + 1e-8)  # (F, T)
 
         # Attention weights per frame
-        x = enc.input_conv(spec_RI)  # (B, d_inner, F, T)
-        x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
-        x = enc.input_norm(x)
+        if hasattr(enc, 'input_proj'):
+            x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
+            x = enc.input_proj(x)
+            x = x.transpose(1, 2)  # (B*T, F, d_inner)
+        else:
+            x = enc.input_conv(spec_RI)
+            x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, enc.d_inner)
+            x = enc.input_norm(x)
         pos_bias = enc.pos_bias * enc._pos_bias_scale()
         _, weights = enc.attn(x, enc.queries, pos_bias, return_weights=True)
         # weights: (B*T, H, K, F)
