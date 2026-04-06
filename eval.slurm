@@ -8,7 +8,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --output=logs/eval.%j.log
 #SBATCH --error=logs/eval.%j.log
-#SBATCH --nodelist=n-601,n-602
+# --nodelist removed to allow any available node
 #SBATCH --export=ALL
 
 set -euo pipefail
@@ -68,16 +68,34 @@ echo "Python: $PY ($($PY -V 2>&1))"
 CONFIG_FILE="${CONFIG_FILE:-configs/tiger-echoset-8gpu.yml}"
 
 EXP_NAME="${EXP_NAME:-}"
+SPLIT="${SPLIT:-}"
+
+# ── Swap sfc.py to v19 for checkpoint compatibility ──
+if [[ -f look2hear/models/sfc_v19.py ]]; then
+    cp look2hear/models/sfc.py look2hear/models/sfc_eval_backup_${SLURM_JOB_ID}.py
+    cp look2hear/models/sfc_v19.py look2hear/models/sfc.py
+    echo "Swapped sfc.py -> sfc_v19.py for checkpoint compat"
+    RESTORE_SFC=1
+else
+    RESTORE_SFC=0
+fi
 
 echo "=== Running evaluation ==="
 echo "Config: $CONFIG_FILE"
 echo "EXP_NAME: ${EXP_NAME:-<from config>}"
+echo "SPLIT: ${SPLIT:-both}"
 echo "=========================="
 
-if [[ -n "$EXP_NAME" ]]; then
-    $PY audio_test.py --conf_dir "$CONFIG_FILE" --exp_name "$EXP_NAME" --wandb
-else
-    $PY audio_test.py --conf_dir "$CONFIG_FILE" --wandb
+ARGS="--conf_dir $CONFIG_FILE"
+[[ -n "$EXP_NAME" ]] && ARGS="$ARGS --exp_name $EXP_NAME"
+[[ -n "$SPLIT" ]] && ARGS="$ARGS --split $SPLIT"
+$PY audio_test.py $ARGS
+
+# ── Restore sfc.py ──
+if [[ "$RESTORE_SFC" -eq 1 ]]; then
+    cp "look2hear/models/sfc_eval_backup_${SLURM_JOB_ID}.py" look2hear/models/sfc.py
+    rm "look2hear/models/sfc_eval_backup_${SLURM_JOB_ID}.py"
+    echo "Restored sfc.py"
 fi
 
 echo "=== Evaluation finished at $(date) ==="

@@ -472,6 +472,7 @@ class Recurrent(nn.Module):
         self.concat_block = nn.Sequential(
             nn.Conv2d(out_channels, out_channels, 1, 1, groups=out_channels), nn.PReLU()
         )
+        self.gradient_checkpointing = False
 
     def forward(self, x):
         # B, nband, N, T
@@ -480,10 +481,15 @@ class Recurrent(nn.Module):
         mixture = x.clone()
         for i in range(self.iter):
             if i == 0:
-                x = self.freq_time_process(x, B, nband, N, T) # B, N, nband, T
+                inp = x
             else:
-                x = self.freq_time_process(self.concat_block(mixture + x), B, nband, N, T) # B, N, nband, T
-                
+                inp = self.concat_block(mixture + x)
+            if self.gradient_checkpointing and self.training:
+                x = torch.utils.checkpoint.checkpoint(
+                    self.freq_time_process, inp, B, nband, N, T, use_reentrant=False)
+            else:
+                x = self.freq_time_process(inp, B, nband, N, T)
+
         return x.permute(0, 2, 1, 3).contiguous() # B, nband, N, T
     
     def freq_time_process(self, x, B, nband, N, T):
@@ -515,12 +521,41 @@ class TIGER(BaseModel):
         upsampling_depth=4,
         att_n_head=4,
         att_hid_chan=4,
-        att_kernel_size=8, 
+        att_kernel_size=8,
         att_stride=1,
-        win=2048, 
+        win=2048,
         stride=512,
         num_sources=2,
         sample_rate=44100,
+        use_sfc=False,
+        sfc_d_inner=64,
+        sfc_n_heads=4,
+        sfc_gated_attention=False,
+        sigreg_lambda=0.0,
+        sigreg_n_proj=64,
+        sigreg_n_quad=32,
+        band_sigreg_target_ratio=0.0,
+        band_collapse_lambda=0.0,
+        band_collapse_start_epoch=0,
+        band_collapse_full_epoch=None,
+        band_feature_sigreg_lambda=0.0,
+        band_feature_sigreg_start_factor=0.25,
+        band_feature_sigreg_full_epoch=10,
+        band_smooth_lambda=0.0,
+        band_smooth_warmup_epochs=0,
+        adaptivity_reg_target_ratio=0.0,
+        band_sigreg_warmup_epochs=12,
+        adaptivity_reg_warmup_epochs=0,
+        adaptivity_buffer_size=12,
+        pos_bias_scale_start=1.0,
+        pos_bias_scale_end=1.0,
+        pos_bias_scale_epochs=0,
+        # Deprecated params kept for checkpoint/config compat (ignored)
+        adaptive_boundaries=False, boundary_tau=0.7, boundary_router=False,
+        router_alpha=0.1, router_warmup_epochs=0, boundary_warmup_epochs=0,
+        band_mix=False, band_mix_radius=1, share_band_widths=None,
+        share_components=None, merge_regularizer_widths=None,
+        merge_regularizer_components=None, merge_regularizer_weight=0.0,
     ):
         super(TIGER, self).__init__(sample_rate=sample_rate)
         
@@ -545,23 +580,68 @@ class TIGER(BaseModel):
         self.band_width.append(self.enc_dim - np.sum(self.band_width))
         self.nband = len(self.band_width)
         print(self.band_width)
-        
-        self.BN = nn.ModuleList([])
-        for i in range(self.nband):
-            self.BN.append(nn.Sequential(nn.GroupNorm(1, self.band_width[i]*2, self.eps),
-                                         nn.Conv1d(self.band_width[i]*2, self.feature_dim, 1)
-                                        )
-                          )
 
-        self.separator = Recurrent(self.feature_dim, in_channels, self.nband, upsampling_depth, att_n_head, att_hid_chan, att_kernel_size, att_stride, num_blocks)       
-        
-        self.mask = nn.ModuleList([])
-        for i in range(self.nband):
-            self.mask.append(nn.Sequential(
-                                           nn.PReLU(),
-                                           nn.Conv1d(self.feature_dim, self.band_width[i]*4*num_sources, 1, groups=num_sources)
-                                          )
-                            )
+        self.use_sfc = use_sfc
+        self.sigreg_lambda = sigreg_lambda
+        self.band_sigreg_target_ratio = band_sigreg_target_ratio
+        self.band_collapse_lambda = band_collapse_lambda
+        self.band_collapse_start_epoch = band_collapse_start_epoch
+        self.band_collapse_full_epoch = band_collapse_full_epoch
+        self.band_feature_sigreg_lambda = band_feature_sigreg_lambda
+        self.band_feature_sigreg_start_factor = band_feature_sigreg_start_factor
+        self.band_feature_sigreg_full_epoch = band_feature_sigreg_full_epoch
+        self.band_smooth_lambda = band_smooth_lambda
+        self.band_smooth_warmup_epochs = band_smooth_warmup_epochs
+        self.adaptivity_reg_target_ratio = adaptivity_reg_target_ratio
+        self.band_sigreg_warmup_epochs = band_sigreg_warmup_epochs
+        self.adaptivity_reg_warmup_epochs = adaptivity_reg_warmup_epochs
+        self.pos_bias_scale_start = pos_bias_scale_start
+        self.pos_bias_scale_end = pos_bias_scale_end
+        self.pos_bias_scale_epochs = pos_bias_scale_epochs
+        self._sigreg_loss = None
+        self._band_sigreg_loss = None
+        self._band_collapse_loss = None
+        self._band_smooth_loss = None
+        self._adaptivity_reward = None
+        self._adaptivity = None
+        self._band_cosine_offdiag = None
+        self._band_eff_rank = None
+        if use_sfc:
+            from .sfc import SFCEncoder, SFCDecoder
+            use_band_sigreg = (
+                (sigreg_lambda > 0)
+                or (band_sigreg_target_ratio > 0)
+                or (band_feature_sigreg_lambda > 0)
+            )
+            sigreg_config = dict(n_proj=sigreg_n_proj, n_quad=sigreg_n_quad) if use_band_sigreg else None
+            self.sfc_encoder = SFCEncoder(
+                self.enc_dim, self.nband, self.feature_dim, self.band_width,
+                d_inner=sfc_d_inner, n_heads=sfc_n_heads,
+                gated_attention=sfc_gated_attention,
+                sigreg_config=sigreg_config,
+                track_adaptivity=True,
+                attn_buffer_size=adaptivity_buffer_size,
+                pos_bias_scale_start=pos_bias_scale_start,
+                pos_bias_scale_end=pos_bias_scale_end,
+                pos_bias_scale_epochs=pos_bias_scale_epochs,
+            )
+            self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads, gated_attention=sfc_gated_attention)
+        else:
+            self.BN = nn.ModuleList([])
+            for i in range(self.nband):
+                self.BN.append(nn.Sequential(nn.GroupNorm(1, self.band_width[i]*2, self.eps),
+                                             nn.Conv1d(self.band_width[i]*2, self.feature_dim, 1)
+                                            )
+                              )
+            self.mask = nn.ModuleList([])
+            for i in range(self.nband):
+                self.mask.append(nn.Sequential(
+                                               nn.PReLU(),
+                                               nn.Conv1d(self.feature_dim, self.band_width[i]*4*num_sources, 1, groups=num_sources)
+                                              )
+                                )
+
+        self.separator = Recurrent(self.feature_dim, in_channels, self.nband, upsampling_depth, att_n_head, att_hid_chan, att_kernel_size, att_stride, num_blocks)
 
     def pad_input(self, input, window, stride):
         """
@@ -594,54 +674,78 @@ class TIGER(BaseModel):
         input = input.view(batch_size*nch, -1)
 
         # frequency-domain separation
-        spec = torch.stft(input, n_fft=self.win, hop_length=self.stride, 
+        spec = torch.stft(input, n_fft=self.win, hop_length=self.stride,
                           window=torch.hann_window(self.win).to(input.device).type(input.type()),
                           return_complex=True)
 
-        # print(spec.shape)
-
-        # concat real and imag, split to subbands
         spec_RI = torch.stack([spec.real, spec.imag], 1)  # B*nch, 2, F, T
-        subband_spec_RI = []
-        subband_spec = []
-        band_idx = 0
-        for i in range(len(self.band_width)):
-            subband_spec_RI.append(spec_RI[:,:,band_idx:band_idx+self.band_width[i]].contiguous())
-            subband_spec.append(spec[:,band_idx:band_idx+self.band_width[i]])  # B*nch, BW, T
-            band_idx += self.band_width[i]
+        self._sigreg_loss = None
+        self._band_sigreg_loss = None
+        self._band_collapse_loss = None
+        self._band_smooth_loss = None
+        self._adaptivity_reward = None
+        self._adaptivity = None
+        self._band_cosine_offdiag = None
+        self._band_eff_rank = None
 
-        # normalization and bottleneck
-        subband_feature = []
-        for i in range(len(self.band_width)):
-            subband_feature.append(self.BN[i](subband_spec_RI[i].view(batch_size*nch, self.band_width[i]*2, -1)))
-        subband_feature = torch.stack(subband_feature, 1)  # B, nband, N, T
-        # import pdb; pdb.set_trace()
-        # separator
-        sep_output = self.separator(subband_feature.view(batch_size*nch, self.nband, self.feature_dim, -1))  # B, nband, N, T
-        sep_output = sep_output.view(batch_size*nch, self.nband, self.feature_dim, -1)
-        
-        sep_subband_spec = []
-        for i in range(self.nband):
-            this_output = self.mask[i](sep_output[:,i]).view(batch_size*nch, 2, 2, self.num_output, self.band_width[i], -1)
-            this_mask = this_output[:,0] * torch.sigmoid(this_output[:,1])  # B*nch, 2, K, BW, T
-            this_mask_real = this_mask[:,0]  # B*nch, K, BW, T
-            this_mask_imag = this_mask[:,1]  # B*nch, K, BW, T
-            # force mask sum to 1
-            this_mask_real_sum = this_mask_real.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
-            this_mask_imag_sum = this_mask_imag.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
-            this_mask_real = this_mask_real - (this_mask_real_sum - 1) / self.num_output
-            this_mask_imag = this_mask_imag - this_mask_imag_sum / self.num_output
-            est_spec_real = subband_spec[i].real.unsqueeze(1) * this_mask_real - subband_spec[i].imag.unsqueeze(1) * this_mask_imag  # B*nch, K, BW, T
-            est_spec_imag = subband_spec[i].real.unsqueeze(1) * this_mask_imag + subband_spec[i].imag.unsqueeze(1) * this_mask_real  # B*nch, K, BW, T
-            sep_subband_spec.append(torch.complex(est_spec_real, est_spec_imag))
-        sep_subband_spec = torch.cat(sep_subband_spec, 2)
-        
-        output = torch.istft(sep_subband_spec.view(batch_size*nch*self.num_output, self.enc_dim, -1), 
-                             n_fft=self.win, hop_length=self.stride,
-                             window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
+        if self.use_sfc:
+            self.sfc_encoder.schedule_epoch = int(getattr(self, "_current_epoch", 0))
+            subband_feature = self.sfc_encoder(spec_RI)
+            self._sigreg_loss = self.sfc_encoder._sigreg_loss
+            self._band_sigreg_loss = self.sfc_encoder._band_sigreg_loss
+            self._band_collapse_loss = self.sfc_encoder._band_collapse_loss
+            self._band_smooth_loss = self.sfc_encoder._band_smooth_loss
+            self._adaptivity_reward = self.sfc_encoder._adaptivity_reward
+            self._adaptivity = self.sfc_encoder._adaptivity
+            self._band_cosine_offdiag = self.sfc_encoder._band_cosine_offdiag
+            self._band_eff_rank = self.sfc_encoder._band_eff_rank
+            sep_output = self.separator(subband_feature).view(batch_size*nch, self.nband, self.feature_dim, -1)
+            mr, mi = self.sfc_decoder(sep_output)
+            est_spec = torch.complex(spec.real.unsqueeze(1)*mr - spec.imag.unsqueeze(1)*mi,
+                                     spec.real.unsqueeze(1)*mi + spec.imag.unsqueeze(1)*mr)
+            output = torch.istft(est_spec.view(batch_size*nch*self.num_output, self.enc_dim, -1),
+                                 n_fft=self.win, hop_length=self.stride,
+                                 window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
+        else:
+            # Original fixed band split
+            subband_spec_RI = []
+            subband_spec = []
+            band_idx = 0
+            for i in range(len(self.band_width)):
+                subband_spec_RI.append(spec_RI[:,:,band_idx:band_idx+self.band_width[i]].contiguous())
+                subband_spec.append(spec[:,band_idx:band_idx+self.band_width[i]])  # B*nch, BW, T
+                band_idx += self.band_width[i]
+
+            # normalization and bottleneck
+            subband_feature = []
+            for i in range(len(self.band_width)):
+                subband_feature.append(self.BN[i](subband_spec_RI[i].view(batch_size*nch, self.band_width[i]*2, -1)))
+            subband_feature = torch.stack(subband_feature, 1)  # B, nband, N, T
+
+            # separator
+            sep_output = self.separator(subband_feature.view(batch_size*nch, self.nband, self.feature_dim, -1))  # B, nband, N, T
+            sep_output = sep_output.view(batch_size*nch, self.nband, self.feature_dim, -1)
+
+            sep_subband_spec = []
+            for i in range(self.nband):
+                this_output = self.mask[i](sep_output[:,i]).view(batch_size*nch, 2, 2, self.num_output, self.band_width[i], -1)
+                this_mask = this_output[:,0] * torch.sigmoid(this_output[:,1])  # B*nch, 2, K, BW, T
+                this_mask_real = this_mask[:,0]  # B*nch, K, BW, T
+                this_mask_imag = this_mask[:,1]  # B*nch, K, BW, T
+                # force mask sum to 1
+                this_mask_real_sum = this_mask_real.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
+                this_mask_imag_sum = this_mask_imag.sum(1).unsqueeze(1)  # B*nch, 1, BW, T
+                this_mask_real = this_mask_real - (this_mask_real_sum - 1) / self.num_output
+                this_mask_imag = this_mask_imag - this_mask_imag_sum / self.num_output
+                est_spec_real = subband_spec[i].real.unsqueeze(1) * this_mask_real - subband_spec[i].imag.unsqueeze(1) * this_mask_imag  # B*nch, K, BW, T
+                est_spec_imag = subband_spec[i].real.unsqueeze(1) * this_mask_imag + subband_spec[i].imag.unsqueeze(1) * this_mask_real  # B*nch, K, BW, T
+                sep_subband_spec.append(torch.complex(est_spec_real, est_spec_imag))
+            sep_subband_spec = torch.cat(sep_subband_spec, 2)
+
+            output = torch.istft(sep_subband_spec.view(batch_size*nch*self.num_output, self.enc_dim, -1),
+                                 n_fft=self.win, hop_length=self.stride,
+                                 window=torch.hann_window(self.win).to(input.device).type(input.type()), length=nsample)
         output = output.view(batch_size*nch, self.num_output, -1)
-        # if was_one_d:
-        #     return output.squeeze(0)
         return output
 
     def get_model_args(self):

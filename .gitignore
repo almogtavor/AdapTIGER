@@ -231,3 +231,14 @@ tests/
 
 # W&B
 wandb/
+tiger-paper/
+input_adaptive_SFC/
+attention_residual/
+LeWorldModel_paper/
+gated_attention/
+_v19_override/
+.tmp-220462_/
+.tmp-219484_/
+.claude_/
+_v19_override_/
+test_/

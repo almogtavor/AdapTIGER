@@ -82,17 +82,29 @@ class SimpleProgressCallback(Callback):
         left = total - step
         loss = trainer.callback_metrics.get("train_loss")
         loss_str = f"  loss={loss:.4f}" if loss is not None else ""
+        sigreg = trainer.callback_metrics.get("sigreg_loss")
+        sigreg_str = f"  sigreg={sigreg:.4f}" if sigreg is not None else ""
+        adapt = trainer.callback_metrics.get("adaptivity")
+        adapt_str = f"  adapt={adapt:.6f}" if adapt is not None else ""
+        lr = pl_module.optimizers().param_groups[0]["lr"]
+        lr_str = f"  lr={lr:.6f}"
+        mem_str = ""
+        if torch.cuda.is_available():
+            mem_gb = torch.cuda.max_memory_allocated() / (1024**3)
+            mem_str = f"  gpu_mem={mem_gb:.1f}GB"
         print(
             f"[TRAIN] epoch {epoch}/{max_ep}  step {step}/{total}  "
-            f"left={left}  elapsed={elapsed}  step_time={step_time}{loss_str}",
+            f"left={left}  elapsed={elapsed}  step_time={step_time}"
+            f"{loss_str}{sigreg_str}{adapt_str}{lr_str}{mem_str}",
             flush=True,
         )
 
     def on_train_epoch_end(self, trainer, pl_module):
         if not trainer.is_global_zero:
             return
-        ep_time = _fmt_time(time.time() - self._epoch_start)
-        total_time = _fmt_time(time.time() - self._train_start)
+        now = time.time()
+        ep_time = _fmt_time(now - self._epoch_start) if self._epoch_start else "?"
+        total_time = _fmt_time(now - self._train_start) if self._train_start else "?"
         epoch = trainer.current_epoch
         metrics = {k: v.item() if hasattr(v, "item") else v
                    for k, v in trainer.callback_metrics.items()
@@ -138,12 +150,41 @@ class TimeLimitCallback(Callback):
             return
         if not trainer.is_global_zero:
             return
-        # Auto-resubmit (rank 0 only)
+        # Auto-resubmit (rank 0 only), passing through all env vars for
+        # parallel-safe checkpoint resumption and W&B run continuation.
         try:
-            result = subprocess.run(
-                ["sbatch", self.resubmit_script],
-                capture_output=True, text=True, cwd=os.getcwd()
-            )
+            job_name = os.environ.get("TIGER_JOB_NAME", "tiger-train")
+            partition = os.environ.get("TIGER_PARTITION", "killable")
+            account = os.environ.get("TIGER_ACCOUNT", "")
+            nodelist = os.environ.get("TIGER_NODELIST", "")
+            config_file = os.environ.get("CONFIG_FILE", "")
+            wandb_run_id = os.environ.get("TIGER_WANDB_RUN_ID", "")
+
+            # Build export string for all continuation env vars
+            exports = [f"CONFIG_FILE={config_file}"] if config_file else []
+            orig_id = os.environ.get("TIGER_ORIGINAL_JOB_ID", "")
+            if orig_id:
+                exports.append(f"TIGER_ORIGINAL_JOB_ID={orig_id}")
+            exports.append(f"TIGER_JOB_NAME={job_name}")
+            exports.append(f"TIGER_PARTITION={partition}")
+            if account:
+                exports.append(f"TIGER_ACCOUNT={account}")
+            if nodelist:
+                exports.append(f"TIGER_NODELIST={nodelist}")
+            if wandb_run_id:
+                exports.append(f"TIGER_WANDB_RUN_ID={wandb_run_id}")
+
+            cmd = ["sbatch", f"--job-name={job_name}",
+                   f"--partition={partition}"]
+            if account:
+                cmd.append(f"--account={account}")
+            if nodelist:
+                cmd.append(f"--nodelist={nodelist}")
+            cmd.append(f"--export=ALL,{','.join(exports)}")
+            cmd.append(self.resubmit_script)
+
+            print(f"[RESUBMIT] Command: {' '.join(cmd)}", flush=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, cwd=os.getcwd())
             if result.returncode == 0:
                 job_id = result.stdout.strip().split()[-1]
                 print(f"[RESUBMIT] Submitted continuation job: {job_id} (via {self.resubmit_script})", flush=True)
@@ -163,6 +204,11 @@ parser.add_argument(
 )
 
 def main(config):
+    seed = config["training"].get("seed")
+    if seed is not None:
+        pl.seed_everything(seed, workers=True)
+        print_only(f"Seed set to {seed}")
+
     print_only(
         "Instantiating datamodule <{}>".format(config["datamodule"]["data_name"])
     )
@@ -181,7 +227,12 @@ def main(config):
         sample_rate=config["datamodule"]["data_config"]["sample_rate"],
         **config["audionet"]["audionet_config"],
     )
-    # import pdb; pdb.set_trace()
+    # Enable gradient checkpointing on non-studentkillable partitions (smaller GPUs)
+    partition = os.environ.get("SLURM_JOB_PARTITION", "")
+    if partition and "studentkillable" not in partition and hasattr(model, 'separator'):
+        model.separator.gradient_checkpointing = True
+        print_only(f"[INFO] Gradient checkpointing enabled (partition={partition})")
+
     print_only("Instantiating Optimizer <{}>".format(config["optimizer"]["optim_name"]))
     optimizer = make_optimizer(model.parameters(), **config["optimizer"])
 
@@ -284,14 +335,30 @@ def main(config):
     # default logger used by trainer
     logger_dir = os.path.join(os.getcwd(), "Experiments", "tensorboard_logs")
     os.makedirs(os.path.join(logger_dir, config["exp"]["exp_name"]), exist_ok=True)
-    # comet_logger = TensorBoardLogger(logger_dir, name=config["exp"]["exp_name"])
+    # W&B run continuation: reuse the same run ID across auto-resubmits
+    wandb_run_id = os.environ.get("TIGER_WANDB_RUN_ID", "")
+    wandb_kwargs = {}
+    if wandb_run_id:
+        wandb_kwargs["id"] = wandb_run_id
+        wandb_kwargs["resume"] = "must"
+        print_only(f"[W&B] Resuming run: {wandb_run_id}")
     comet_logger = WandbLogger(
             name=config["exp"]["exp_name"],
             save_dir=os.path.join(logger_dir, config["exp"]["exp_name"]),
             project=os.environ.get("WANDB_PROJECT", "tiger-plus"),
             entity=os.environ.get("WANDB_ENTITY", None),
-            # offline=True
+            **wandb_kwargs,
     )
+    # Store W&B run ID for auto-resubmit continuation
+    if not wandb_run_id and hasattr(comet_logger, 'experiment'):
+        os.environ["TIGER_WANDB_RUN_ID"] = comet_logger.experiment.id
+
+    # Use DDP only when multiple GPUs are visible; single-GPU avoids NCCL init issues
+    n_visible_gpus = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    if n_visible_gpus > 1:
+        strategy = DDPStrategy(find_unused_parameters=True)
+    else:
+        strategy = "auto"
 
     trainer = pl.Trainer(
         max_epochs=config["training"]["epochs"],
@@ -299,16 +366,13 @@ def main(config):
         default_root_dir=exp_dir,
         devices=gpus,
         accelerator=distributed_backend,
-        strategy=DDPStrategy(find_unused_parameters=True),
+        strategy=strategy,
         limit_train_batches=1.0,  # Useful for fast experiment
         gradient_clip_val=5.0,
         logger=comet_logger,
         sync_batchnorm=True,
         enable_progress_bar=False,
-        # precision="bf16-mixed",
-        # num_sanity_val_steps=0,
-        # sync_batchnorm=True,
-        # fast_dev_run=True,
+        check_val_every_n_epoch=config["training"].get("check_val_every_n_epoch", 1),
     )
     # Resume from last checkpoint if available
     ckpt_path = None
