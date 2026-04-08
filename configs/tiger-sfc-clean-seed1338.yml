@@ -1,5 +1,5 @@
 # AdapTIGER clean-v2: SVD init + G1 gated attention ONLY.
-# No auxiliary losses at all - pure separation loss.
+# No auxiliary losses at all — pure separation loss.
 audionet:
   audionet_name: TIGER
   audionet_config:
@@ -57,7 +57,7 @@ training:
     mode: min
     patience: 20
     verbose: true
-  seed: 1339
+  seed: 1338
   SpeedAug: False
 
 optimizer:

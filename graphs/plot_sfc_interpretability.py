@@ -66,20 +66,20 @@ V18_SEEDS = [
     {"label": "v18-s1339", "ckpt_dir": "TIGER-SFC-v18-3s-217570", "config": "tiger-sfc-v18-3s-seed1339.yml"},
 ]
 
-# v19 seeds (current primary – SVD query init, d_inner=32, collapse_lambda=1.0)
+# AdapTIGER-reg seeds (SVD query init, d_inner=32, collapse_lambda=1.0)
 SFC_SEEDS = [
-    {"label": "v19-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-219188", "config": "tiger-sfc-v19-3s.yml", "log_jobs": [219188, 220270, 220331, 225266]},
-    {"label": "v19-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-219189", "config": "tiger-sfc-v19-3s-seed1338.yml", "log_jobs": [219189, 220283, 220332, 225267]},
-    {"label": "v19-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-219190", "config": "tiger-sfc-v19-3s-seed1339.yml", "log_jobs": [219190, 220266, 220333, 225268]},
+    {"label": "adaptiger-reg-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-219188", "config": "tiger-sfc-3s.yml", "log_jobs": [219188, 220270, 220331, 225266]},
+    {"label": "adaptiger-reg-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-219189", "config": "tiger-sfc-3s-seed1338.yml", "log_jobs": [219189, 220283, 220332, 225267]},
+    {"label": "adaptiger-reg-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-219190", "config": "tiger-sfc-3s-seed1339.yml", "log_jobs": [219190, 220266, 220333, 225268]},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
 # Clean ablation (SVD init + G1 gate + collapse barrier only, no smooth/SIGReg/adaptivity)
-CLEAN_INFO = {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml"}
+CLEAN_INFO = {"label": "adaptiger-clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-seed1337.yml"}
 CLEAN_SEEDS = [
-    {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml", "log_jobs": [219484, 220462]},
-    {"label": "clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-221252", "config": "tiger-sfc-clean-v2-seed1338.yml", "log_jobs": [221252]},
-    {"label": "clean-s1339", "ckpt_dir": "AdapTIGER-clean-v2-225108", "config": "tiger-sfc-clean-v2-seed1339.yml", "log_jobs": [225108]},
+    {"label": "adaptiger-clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-seed1337.yml", "log_jobs": [219484, 220462]},
+    {"label": "adaptiger-clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-221252", "config": "tiger-sfc-clean-seed1338.yml", "log_jobs": [221252]},
+    {"label": "adaptiger-clean-s1339", "ckpt_dir": "AdapTIGER-clean-v2-225108", "config": "tiger-sfc-clean-seed1339.yml", "log_jobs": [225108]},
 ]
 CLEAN_COLOR = "#7C3AED"
 
@@ -116,6 +116,11 @@ def resolve_job_id(exp_info):
 
 
 def load_model(config_path, ckpt_dir, ckpt_name="last.ckpt"):
+    # Fall back to the checkpoint's own conf.yml if the external config is gone
+    if not os.path.isfile(config_path):
+        fallback = os.path.join(ckpt_dir, "conf.yml")
+        if os.path.isfile(fallback):
+            config_path = fallback
     with open(config_path, encoding="utf-8") as f:
         conf = yaml.safe_load(f)
     model_class = getattr(look2hear.models, conf["audionet"]["audionet_name"])
@@ -1118,7 +1123,7 @@ def plot_chart6_per_head_bias(models, band_widths, epochs, output_path):
         if h == 0:
             ax.set_ylabel("Query index (band)", fontsize=10)
 
-    plt.colorbar(im, ax=axes.tolist(), shrink=0.8, pad=0.04, fraction=0.03,
+    plt.colorbar(im, ax=axes.tolist(), shrink=0.8, pad=0.06, fraction=0.03,
                  label="Softmax probability")
 
     epoch_str = ", ".join(f"{SFC_SEEDS[i]['label']}@ep{epochs[i]}" for i in range(len(epochs)))
@@ -1129,8 +1134,8 @@ def plot_chart6_per_head_bias(models, band_widths, epochs, output_path):
         f"({epoch_str})",
         fontsize=13, fontweight="bold", y=1.08,
     )
-    fig.subplots_adjust(right=0.92)
-    plt.tight_layout(rect=[0, 0, 0.93, 0.95])
+    fig.subplots_adjust(right=0.88)
+    plt.tight_layout(rect=[0, 0, 0.88, 0.95])
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
     plt.savefig(pdf_path, bbox_inches="tight")

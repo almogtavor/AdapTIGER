@@ -39,7 +39,7 @@ EXPERIMENTS = [
         "label": "Baseline - TIGER (seed=1337)",
         "color": "#5a3501",
         "marker": "o",
-        "jobs": [209593],
+        "jobs": [209593, 228657],
     },
     {
         "label": "Baseline - TIGER (seed=1338)",
@@ -339,13 +339,13 @@ EXPERIMENTS = [
         "label": "AdapTIGER-clean (seed=1337)",
         "color": "#00E1FF",
         "marker": "d",
-        "jobs": [219484, 220462],
+        "jobs": [219484, 220462, 225397, 228656, 231166],
     },
     {
         "label": "AdapTIGER-clean (seed=1338)",
         "color": "#00AEFF",
         "marker": "d",
-        "jobs": [221252, 221252],
+        "jobs": [221252, 228688],
     },
     # {
     #     "label": "AdapTIGER clean previous(seed=1338)",
@@ -434,7 +434,7 @@ def plot_training_curves(output_path=TRAINING_OUTPUT):
         )
 
     for ax, title, ylabel in [
-        (ax1, "Training Loss", "Train Loss (neg SI-SDR)"),
+        (ax1, "Training Loss", "Train Loss (neg SNR)"),
         (ax2, "Validation Loss", "Val Loss (neg SI-SDR)"),
     ]:
         ax.set_xlabel("Epoch", fontsize=16)

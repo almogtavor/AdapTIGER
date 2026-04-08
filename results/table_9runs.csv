@@ -1,0 +1,10 @@
+method,seed,exp_name,test_si_sdri,test_si_sdri_std,test_sdri,test_sdri_std,val_si_sdri,val_si_sdri_std,val_sdri,val_sdri_std,model_params,epochs,macs_gs,infer_gpu_ms,infer_cpu_ms,checkpoint_mb,status
+Baseline,1337,TIGER-Baseline-3s-209593,11.64,2.53,12.17,2.32,12.34,2.48,12.84,2.28,821932,24,15.48,164.02,1468.77,3.4,evaluated
+Baseline,1338,TIGER-Baseline-3s-197127,13.14,2.24,13.64,2.05,13.85,2.25,14.3,2.05,821932,24,15.48,160.76,1497.8,3.4,evaluated
+Baseline,1339,TIGER-Baseline-3s-214894,11.56,2.52,12.09,2.29,12.21,2.5,12.7,2.31,821932,28,15.48,160.19,1589.13,3.4,evaluated
+AdapTIGER-SFC,1337,TIGER-SFC-v19-3s-219188,10.49,2.95,11.38,2.58,11.23,2.9,12.04,2.56,695889,27,16.07,172.18,98574.99,4.8,evaluated
+AdapTIGER-SFC,1338,TIGER-SFC-v19-3s-219189,10.38,3.0,11.28,2.56,11.09,3.21,11.91,2.71,695889,28,16.07,120.74,1420.1,4.8,evaluated
+AdapTIGER-SFC,1339,TIGER-SFC-v19-3s-219190,11.54,2.54,12.15,2.29,12.25,2.55,12.81,2.32,695889,26,16.07,120.95,1436.47,4.8,evaluated
+AdapTIGER-clean,1337,AdapTIGER-clean-v2-219484,11.31,2.81,12.05,2.48,11.89,2.95,12.57,2.6,695889,32,16.07,156.85,1455.81,2.8,evaluated
+AdapTIGER-clean,1338,AdapTIGER-clean-v2-221252,10.22,2.99,11.02,2.61,10.81,3.21,11.58,2.75,693169,26,15.98,176.88,1592.79,2.8,evaluated
+AdapTIGER-clean,1339,AdapTIGER-clean-v2-225108,,,,,,,,,,,,,,,no_results
