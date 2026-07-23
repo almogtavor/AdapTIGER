@@ -134,5 +134,12 @@ export CUDA_VISIBLE_DEVICES="$SAVED_CUDA_VISIBLE_DEVICES"
 $PY audio_train.py --conf_dir "$CONFIG_FILE"
 
 echo "=== Training finished at $(date) ==="
+
+# Refresh training plots so the chart includes this job (covers natural
+# completion; auto-resubmit branch in audio_train.py handles the 23h case).
+if [[ -f graphs/plot_training.py ]]; then
+    "$PY" graphs/plot_training.py || echo "[plot_training] non-fatal failure"
+fi
+
 echo "SUCCESS: Training complete!"
     

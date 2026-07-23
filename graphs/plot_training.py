@@ -40,19 +40,23 @@ EXPERIMENTS = [
         "label": "Baseline - TIGER (seed=1337)",
         "color": "#5a3501",
         "marker": "o",
-        "jobs": [209593, 228657],
+        # Titan-tainted chain (job 287791 ran on Titan) — dropped, re-run fresh on RTX 2080 as job 639227:
+        # "jobs": [209593, 228657, 287791, 307166, 330683],
+        "jobs": [639227],
     },
     {
         "label": "Baseline - TIGER (seed=1338)",
         "color": "#B37A65",
         "marker": "o",
-        "jobs": [197127, 200641, 202251, 203384],
+        "jobs": [197127, 200641, 202251, 203384, 287792, 307210],
     },
     {
         "label": "Baseline - TIGER (seed=1339)",
         "color": "#8c564b",
         "marker": "s",
-        "jobs": [214894],
+        # Titan-tainted chain (job 214894 ran on Titan) — dropped, re-run fresh on RTX 2080 as job 639228:
+        # "jobs": [214894, 287793, 307167, 330684],
+        "jobs": [639228],
     },
     # {
     #     "label": "Regular TIGER (2.5s)",
@@ -318,24 +322,24 @@ EXPERIMENTS = [
     #     "marker": "P",
     #     "jobs": [217570],
     # },
-    {
-        "label": "AdapTIGER-reg (seed=1337)",
-        "color": "#800404",
-        "marker": "X",
-        "jobs": [219188, 220270, 220331, 225266],
-    },
-    {
-        "label": "AdapTIGER-reg (seed=1338)",
-        "color": "#EF4444",
-        "marker": "X",
-        "jobs": [219189, 220283, 220332, 225267],
-    },
-    {
-        "label": "AdapTIGER-reg (seed=1339)",
-        "color": "#C70000",
-        "marker": "X",
-        "jobs": [219190, 220266, 220333, 225268],
-    },
+    # {
+    #     "label": "AdapTIGER-reg (seed=1337)",
+    #     "color": "#800404",
+    #     "marker": "X",
+    #     "jobs": [219188, 220270, 220331, 225266],
+    # },
+    # {
+    #     "label": "AdapTIGER-reg (seed=1338)",
+    #     "color": "#EF4444",
+    #     "marker": "X",
+    #     "jobs": [219189, 220283, 220332, 225267],
+    # },
+    # {
+    #     "label": "AdapTIGER-reg (seed=1339)",
+    #     "color": "#C70000",
+    #     "marker": "X",
+    #     "jobs": [219190, 220266, 220333, 225268],
+    # },
     {
         "label": "AdapTIGER-clean (seed=1337)",
         "color": "#00E1FF",
@@ -364,37 +368,47 @@ EXPERIMENTS = [
         "label": "AdapTIGER-clean-2dGELU (seed=1337)",
         "color": "#00FF88",
         "marker": "v",
-        "jobs": [237381, 258871, 276248],
+        # Titan-tainted chain (job 304312 ran on Titan) — dropped, re-run fresh on RTX 2080 as job 639229:
+        # "jobs": [237381, 258871, 276248, 304312, 306519],
+        "jobs": [639229],
     },
     {
         "label": "AdapTIGER-clean-2dGELU (seed=1338)",
         "color": "#00CC66",
         "marker": "v",
-        "jobs": [237382, 258872, 276249],
+        "jobs": [237382, 258872, 276249, 286070, 304313, 307131],
     },
     {
         "label": "AdapTIGER-clean-2dGELU (seed=1339)",
         "color": "#009944",
         "marker": "v",
-        "jobs": [237383, 258873, 276250, 280080],
+        "jobs": [237383, 258873, 276250, 280080, 306520],
     },
     {
         "label": "AdapTIGER-reg-2dGELU (seed=1337)",
-        "color": "#FF6600",
+        "color": "#ff4545",
         "marker": "P",
-        "jobs": [237387, 276251, 280083],
+        # Fully Titan chain (entire run on Titan, old 200-epoch schedule) — dropped, retrained fresh on RTX 2080 as job 639230:
+        # "jobs": [237387, 276251, 280083, 286073, 287207],
+        "jobs": [639230],
     },
+    # {
+    #     "label": "AdapTIGER-reg-2dGELU long (seed=1337, jid=262958)",
+    #     "color": "#ff8a8a",
+    #     "marker": "*",
+    #     "jobs": [262958, 307301],
+    # },
     {
         "label": "AdapTIGER-reg-2dGELU (seed=1338)",
-        "color": "#CC5200",
+        "color": "#ff0000",
         "marker": "P",
-        "jobs": [237384, 280081],
+        "jobs": [237384, 280081, 286071, 304314, 306522],
     },
     {
         "label": "AdapTIGER-reg-2dGELU (seed=1339)",
-        "color": "#993D00",
+        "color": "#cd0000",
         "marker": "P",
-        "jobs": [237385, 280082],
+        "jobs": [237385, 280082, 286072, 304315, 306523],
     },
 ]
 

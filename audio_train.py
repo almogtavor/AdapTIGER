@@ -150,34 +150,39 @@ class TimeLimitCallback(Callback):
             return
         if not trainer.is_global_zero:
             return
-        # Auto-resubmit (rank 0 only), passing through all env vars for
-        # parallel-safe checkpoint resumption and W&B run continuation.
+        # Auto-resubmit (rank 0 only). Only preserve identifiers that must
+        # carry across the chain (job-name, original SLURM ID, W&B run ID,
+        # config file). Partition/account/nodelist are NOT carried — past
+        # incidents had child jobs inherit a 4-GPU-quota account or a
+        # single-node nodelist, causing DDP rendezvous timeouts.
+        # train.slurm's #SBATCH directives (--gres=gpu:8, killable partition,
+        # n-202..n-205 nodelist) are authoritative for resource sizing.
         try:
             job_name = os.environ.get("TIGER_JOB_NAME", "tiger-train")
-            partition = os.environ.get("TIGER_PARTITION", "killable")
-            account = os.environ.get("TIGER_ACCOUNT", "")
-            nodelist = os.environ.get("TIGER_NODELIST", "")
             config_file = os.environ.get("CONFIG_FILE", "")
             wandb_run_id = os.environ.get("TIGER_WANDB_RUN_ID", "")
+            # Optional: only used when explicitly set (e.g. for restricting
+            # a specific run to a subset of regular nodes). Past chains that
+            # had TIGER_NODELIST=s-002 (single 4-GPU node) would fail; the
+            # user must opt in by setting this when submitting.
+            nodelist = os.environ.get("TIGER_NODELIST", "")
 
-            # Build export string for all continuation env vars
+            # NOTE: do NOT include TIGER_NODELIST in the inline --export list.
+            # sbatch's --export uses comma as the separator between assignments,
+            # so a value like "n-202,n-205" gets mangled to "n-202" mid-parse
+            # ("Invalid node name specified" on the next resubmit). Instead,
+            # rely on --export=ALL to propagate TIGER_NODELIST from the parent
+            # process env (it's already set there by the original submitter
+            # and inherited by the child sbatch process).
             exports = [f"CONFIG_FILE={config_file}"] if config_file else []
             orig_id = os.environ.get("TIGER_ORIGINAL_JOB_ID", "")
             if orig_id:
                 exports.append(f"TIGER_ORIGINAL_JOB_ID={orig_id}")
             exports.append(f"TIGER_JOB_NAME={job_name}")
-            exports.append(f"TIGER_PARTITION={partition}")
-            if account:
-                exports.append(f"TIGER_ACCOUNT={account}")
-            if nodelist:
-                exports.append(f"TIGER_NODELIST={nodelist}")
             if wandb_run_id:
                 exports.append(f"TIGER_WANDB_RUN_ID={wandb_run_id}")
 
-            cmd = ["sbatch", f"--job-name={job_name}",
-                   f"--partition={partition}"]
-            if account:
-                cmd.append(f"--account={account}")
+            cmd = ["sbatch", f"--job-name={job_name}"]
             if nodelist:
                 cmd.append(f"--nodelist={nodelist}")
             cmd.append(f"--export=ALL,{','.join(exports)}")
@@ -188,6 +193,22 @@ class TimeLimitCallback(Callback):
             if result.returncode == 0:
                 job_id = result.stdout.strip().split()[-1]
                 print(f"[RESUBMIT] Submitted continuation job: {job_id} (via {self.resubmit_script})", flush=True)
+                # Refresh training plot now so the chart reflects the chain
+                # progress before the next continuation finishes. Best-effort:
+                # log errors but never fail training because of plotting.
+                try:
+                    plot_path = os.path.join(os.getcwd(), "graphs", "plot_training.py")
+                    if os.path.isfile(plot_path):
+                        plot_res = subprocess.run(
+                            [sys.executable, plot_path],
+                            capture_output=True, text=True, cwd=os.getcwd(), timeout=300,
+                        )
+                        if plot_res.returncode == 0:
+                            print("[RESUBMIT] Refreshed training plots.", flush=True)
+                        else:
+                            print(f"[RESUBMIT] plot_training.py failed: {plot_res.stderr.strip()[:500]}", flush=True)
+                except Exception as plot_err:
+                    print(f"[RESUBMIT] plot_training.py error: {plot_err}", flush=True)
             else:
                 print(f"[RESUBMIT] Failed to resubmit: {result.stderr.strip()}", flush=True)
         except Exception as e:

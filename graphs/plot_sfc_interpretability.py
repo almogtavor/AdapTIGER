@@ -68,34 +68,34 @@ V18_SEEDS = [
 
 # AdapTIGER-reg seeds (2-layer Conv2d+GELU encoder, with aux losses)
 SFC_SEEDS = [
-    {"label": "adaptiger-reg-s1337", "ckpt_dir": "AdapTIGER-reg-2dGELU-237387", "config": "tiger-sfc-reg-2dGELU-seed1337.yml", "log_jobs": [237387, 276251, 280083]},
-    {"label": "adaptiger-reg-s1338", "ckpt_dir": "AdapTIGER-reg-2dGELU-237384", "config": "tiger-sfc-reg-2dGELU-seed1338.yml", "log_jobs": [237384, 280081]},
-    {"label": "adaptiger-reg-s1339", "ckpt_dir": "AdapTIGER-reg-2dGELU-237385", "config": "tiger-sfc-reg-2dGELU-seed1339.yml", "log_jobs": [237385, 280082]},
+    {"label": "adaptiger-reg-s1337", "ckpt_dir": "AdapTIGER-reg-2dGELU-237387", "config": "tiger-sfc-reg-2dGELU-seed1337.yml", "log_jobs": [237387, 276251, 280083, 286073, 287207]},
+    {"label": "adaptiger-reg-s1338", "ckpt_dir": "AdapTIGER-reg-2dGELU-237384", "config": "tiger-sfc-reg-2dGELU-seed1338.yml", "log_jobs": [237384, 280081, 286071, 304314]},
+    {"label": "adaptiger-reg-s1339", "ckpt_dir": "AdapTIGER-reg-2dGELU-237385", "config": "tiger-sfc-reg-2dGELU-seed1339.yml", "log_jobs": [237385, 280082, 286072, 304315]},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
 # Clean ablation (2-layer Conv2d+GELU encoder, no aux losses)
 CLEAN_INFO = {"label": "adaptiger-clean-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml"}
 CLEAN_SEEDS = [
-    {"label": "adaptiger-clean-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml", "log_jobs": [237381, 258871, 276248]},
-    {"label": "adaptiger-clean-s1338", "ckpt_dir": "AdapTIGER-clean-2dGELU-237382", "config": "tiger-sfc-clean-2dGELU-seed1338.yml", "log_jobs": [237382, 258872, 276249]},
+    {"label": "adaptiger-clean-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml", "log_jobs": [237381, 258871, 276248, 304312]},
+    {"label": "adaptiger-clean-s1338", "ckpt_dir": "AdapTIGER-clean-2dGELU-237382", "config": "tiger-sfc-clean-2dGELU-seed1338.yml", "log_jobs": [237382, 258872, 276249, 286070, 304313]},
     {"label": "adaptiger-clean-s1339", "ckpt_dir": "AdapTIGER-clean-2dGELU-237383", "config": "tiger-sfc-clean-2dGELU-seed1339.yml", "log_jobs": [237383, 258873, 276250, 280080]},
 ]
 CLEAN_COLOR = "#7C3AED"
 
 # AdapTIGER-clean-2dGELU seeds (2-layer Conv2d+GELU encoder, no aux losses)
 CLEAN_2DGELU_SEEDS = [
-    {"label": "clean-2dGELU-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml", "log_jobs": [237381, 258871, 276248]},
-    {"label": "clean-2dGELU-s1338", "ckpt_dir": "AdapTIGER-clean-2dGELU-237382", "config": "tiger-sfc-clean-2dGELU-seed1338.yml", "log_jobs": [237382, 258872, 276249]},
+    {"label": "clean-2dGELU-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml", "log_jobs": [237381, 258871, 276248, 304312]},
+    {"label": "clean-2dGELU-s1338", "ckpt_dir": "AdapTIGER-clean-2dGELU-237382", "config": "tiger-sfc-clean-2dGELU-seed1338.yml", "log_jobs": [237382, 258872, 276249, 286070, 304313]},
     {"label": "clean-2dGELU-s1339", "ckpt_dir": "AdapTIGER-clean-2dGELU-237383", "config": "tiger-sfc-clean-2dGELU-seed1339.yml", "log_jobs": [237383, 258873, 276250, 280080]},
 ]
 CLEAN_2DGELU_COLOR = "#00CC66"
 
 # AdapTIGER-reg-2dGELU seeds (2-layer Conv2d+GELU encoder, with aux losses)
 REG_2DGELU_SEEDS = [
-    {"label": "reg-2dGELU-s1337", "ckpt_dir": "AdapTIGER-reg-2dGELU-237387", "config": "tiger-sfc-reg-2dGELU-seed1337.yml", "log_jobs": [237387, 276251, 280083]},
-    {"label": "reg-2dGELU-s1338", "ckpt_dir": "AdapTIGER-reg-2dGELU-237384", "config": "tiger-sfc-reg-2dGELU-seed1338.yml", "log_jobs": [237384, 280081]},
-    {"label": "reg-2dGELU-s1339", "ckpt_dir": "AdapTIGER-reg-2dGELU-237385", "config": "tiger-sfc-reg-2dGELU-seed1339.yml", "log_jobs": [237385, 280082]},
+    {"label": "reg-2dGELU-s1337", "ckpt_dir": "AdapTIGER-reg-2dGELU-237387", "config": "tiger-sfc-reg-2dGELU-seed1337.yml", "log_jobs": [237387, 276251, 280083, 286073, 287207]},
+    {"label": "reg-2dGELU-s1338", "ckpt_dir": "AdapTIGER-reg-2dGELU-237384", "config": "tiger-sfc-reg-2dGELU-seed1338.yml", "log_jobs": [237384, 280081, 286071, 304314]},
+    {"label": "reg-2dGELU-s1339", "ckpt_dir": "AdapTIGER-reg-2dGELU-237385", "config": "tiger-sfc-reg-2dGELU-seed1339.yml", "log_jobs": [237385, 280082, 286072, 304315]},
 ]
 REG_2DGELU_COLOR = "#FF6600"
 
