@@ -20,6 +20,7 @@ LOG_DIR = os.path.join(PROJECT_DIR, "logs")
 CHECKPOINT_DIR = os.path.join(PROJECT_DIR, "Experiments", "checkpoint")
 CONFIG_DIR = os.path.join(PROJECT_DIR, "configs")
 TRAINING_OUTPUT = os.path.join(ROOT_DIR, "all_jobs_chart.png")
+TRAINING_WITH_TEST_OUTPUT = os.path.join(ROOT_DIR, "all_jobs_chart_with_test.png")
 ORANGE_BOUNDARY_OUTPUT = os.path.join(
     ROOT_DIR, "orange_adaptive_boundaries_last_checkpoint.png"
 )
@@ -359,11 +360,51 @@ EXPERIMENTS = [
         "marker": "d",
         "jobs": [225108],
     },
+    {
+        "label": "AdapTIGER-clean-2dGELU (seed=1337)",
+        "color": "#00FF88",
+        "marker": "v",
+        "jobs": [237381, 258871, 276248],
+    },
+    {
+        "label": "AdapTIGER-clean-2dGELU (seed=1338)",
+        "color": "#00CC66",
+        "marker": "v",
+        "jobs": [237382, 258872, 276249],
+    },
+    {
+        "label": "AdapTIGER-clean-2dGELU (seed=1339)",
+        "color": "#009944",
+        "marker": "v",
+        "jobs": [237383, 258873, 276250, 280080],
+    },
+    {
+        "label": "AdapTIGER-reg-2dGELU (seed=1337)",
+        "color": "#FF6600",
+        "marker": "P",
+        "jobs": [237387, 276251, 280083],
+    },
+    {
+        "label": "AdapTIGER-reg-2dGELU (seed=1338)",
+        "color": "#CC5200",
+        "marker": "P",
+        "jobs": [237384, 280081],
+    },
+    {
+        "label": "AdapTIGER-reg-2dGELU (seed=1339)",
+        "color": "#993D00",
+        "marker": "P",
+        "jobs": [237385, 280082],
+    },
 ]
 
 
 def parse_log(job_id):
-    """Parse epoch-level data from a training log file."""
+    """Parse epoch-level data from a training log file.
+
+    Returns {epoch: (train_loss, val_loss, test_loss_or_None)}. test_loss is
+    only logged every 10 epochs in audio_litmodule.validation_step.
+    """
     log_path = os.path.join(LOG_DIR, f"train.{job_id}.log")
     if not os.path.exists(log_path):
         return {}
@@ -373,6 +414,7 @@ def parse_log(job_id):
         r"train_loss=(-[\d.]+).*?"
         r"val_loss/dataloader_idx_0=(-[\d.]+)"
     )
+    test_pattern = re.compile(r"test_loss/dataloader_idx_1=(-[\d.]+)")
 
     epochs = {}
     with open(log_path) as f:
@@ -382,7 +424,9 @@ def parse_log(job_id):
                 epoch = int(match.group(1))
                 train_loss = float(match.group(2))
                 val_loss = float(match.group(3))
-                epochs[epoch] = (train_loss, val_loss)
+                test_match = test_pattern.search(line)
+                test_loss = float(test_match.group(1)) if test_match else None
+                epochs[epoch] = (train_loss, val_loss, test_loss)
     return epochs
 
 
@@ -441,6 +485,78 @@ def plot_training_curves(output_path=TRAINING_OUTPUT):
         ax.set_ylabel(ylabel, fontsize=16)
         ax.set_title(title, fontsize=17, fontweight="bold")
         ax.legend(fontsize=14, loc="upper right")
+        ax.tick_params(axis='both', labelsize=13)
+        ax.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
+    img = Image.open(output_path).convert("RGB")
+    img.save(pdf_path, "PDF", resolution=150)
+    print(f"Saved to {output_path}")
+    print(f"Saved to {pdf_path}")
+
+
+def plot_training_curves_with_test(output_path=TRAINING_WITH_TEST_OUTPUT):
+    """3-panel chart: train / val / test loss across epochs.
+
+    test_loss is logged every 10th epoch during training (see audio_litmodule
+    validation_step), so the test panel shows only those sparse points.
+    """
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(27, 7))
+
+    for exp in EXPERIMENTS:
+        data = merge_jobs(exp["jobs"])
+        if not data:
+            continue
+
+        epochs = sorted(data.keys())
+        train = [data[epoch][0] for epoch in epochs]
+        val = [data[epoch][1] for epoch in epochs]
+        # Test is only actually computed every 10 epochs (audio_litmodule.py:261).
+        # Lightning re-emits the last value on non-test epochs, so filter to
+        # multiples of 10 to avoid plotting stale duplicates.
+        test_pairs = [
+            (epoch, data[epoch][2])
+            for epoch in epochs
+            if data[epoch][2] is not None and epoch % 10 == 0
+        ]
+
+        max_epoch = max(epochs)
+        best_train = min(train)
+        best_val = min(val)
+        train_suffix = f" (ep {max_epoch}, train {best_train:.1f})"
+        val_suffix = f" (ep {max_epoch}, val {best_val:.1f})"
+
+        ax1.plot(
+            epochs, train,
+            color=exp["color"], marker=exp["marker"], markersize=4,
+            label=exp["label"] + train_suffix, linewidth=2, alpha=0.85,
+        )
+        ax2.plot(
+            epochs, val,
+            color=exp["color"], marker=exp["marker"], markersize=4,
+            label=exp["label"] + val_suffix, linewidth=2, alpha=0.85,
+        )
+        if test_pairs:
+            test_epochs, test_vals = zip(*test_pairs)
+            best_test = min(test_vals)
+            test_suffix = f" (ep {max(test_epochs)}, test {best_test:.1f})"
+            ax3.plot(
+                test_epochs, test_vals,
+                color=exp["color"], marker=exp["marker"], markersize=6,
+                label=exp["label"] + test_suffix, linewidth=2, alpha=0.85,
+            )
+
+    for ax, title, ylabel in [
+        (ax1, "Training Loss", "Train Loss (neg SNR)"),
+        (ax2, "Validation Loss", "Val Loss (neg SI-SDR)"),
+        (ax3, "Test Loss (every 10 epochs)", "Test Loss (neg SI-SDR)"),
+    ]:
+        ax.set_xlabel("Epoch", fontsize=16)
+        ax.set_ylabel(ylabel, fontsize=16)
+        ax.set_title(title, fontsize=17, fontweight="bold")
+        ax.legend(fontsize=11, loc="upper right")
         ax.tick_params(axis='both', labelsize=13)
         ax.grid(True, alpha=0.3)
     plt.tight_layout()
@@ -801,6 +917,8 @@ def main():
 
     if args.plot in ("training", "both"):
         plot_training_curves(output_path=args.output or TRAINING_OUTPUT)
+        if not args.output:
+            plot_training_curves_with_test(output_path=TRAINING_WITH_TEST_OUTPUT)
     if args.plot in ("separation", "both"):
         plot_separation_loss_curves(output_path=args.output or SEP_LOSS_OUTPUT)
     if args.plot == "orange-boundaries":
