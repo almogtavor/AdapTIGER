@@ -1,5 +1,5 @@
-# AdapTIGER clean-v2: SVD init + G1 gated attention ONLY.
-# No auxiliary losses at all - pure separation loss.
+# AdapTIGER reg-2dGELU: 2-layer Conv2d+GELU encoder + SVD init + G1 gated attention.
+# With auxiliary losses (collapse barrier, feature SIGReg, smoothness).
 audionet:
   audionet_name: TIGER
   audionet_config:
@@ -14,19 +14,20 @@ audionet:
     sfc_d_inner: 32
     sfc_n_heads: 2
     sfc_gated_attention: true
+    original_sfc_conv2d: false
     band_sigreg_target_ratio: 0.0
-    band_collapse_lambda: 0.0
+    band_collapse_lambda: 1.0
     band_collapse_start_epoch: 0
     band_collapse_full_epoch: 15
-    band_feature_sigreg_lambda: 0.0
-    band_feature_sigreg_start_factor: 0.0
+    band_feature_sigreg_lambda: 1.0
+    band_feature_sigreg_start_factor: 0.25
     band_feature_sigreg_full_epoch: 10
-    band_smooth_lambda: 0.0
+    band_smooth_lambda: 1.0
     band_smooth_warmup_epochs: 0
-    adaptivity_reg_target_ratio: 0.0
-    band_sigreg_warmup_epochs: 0
+    adaptivity_reg_target_ratio: 0.02
+    band_sigreg_warmup_epochs: 12
     adaptivity_reg_warmup_epochs: 0
-    adaptivity_buffer_size: 0
+    adaptivity_buffer_size: 12
     pos_bias_scale_start: 2.0
     pos_bias_scale_end: 1.0
     pos_bias_scale_epochs: 15
@@ -51,13 +52,13 @@ training:
   system: AudioLightningModule
   gpus: [0, 1, 2, 3, 4, 5, 6, 7]
   parallel: ddp
-  epochs: 100
+  epochs: 120
   early_stop:
     monitor: val_loss/dataloader_idx_0
     mode: min
     patience: 20
     verbose: true
-  seed: 1339
+  seed: 1337
   SpeedAug: False
 
 optimizer:
@@ -87,4 +88,4 @@ datamodule:
     persistent_workers: false
 
 exp:
-  exp_name: AdapTIGER-clean-v2
+  exp_name: AdapTIGER-reg-2dGELU

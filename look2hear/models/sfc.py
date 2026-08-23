@@ -175,7 +175,8 @@ class SFCEncoder(nn.Module):
                  sigreg_config=None,
                  track_adaptivity=True, attn_buffer_size=12,
                  pos_bias_scale_start=1.0, pos_bias_scale_end=1.0,
-                 pos_bias_scale_epochs=0):
+                 pos_bias_scale_epochs=0,
+                 original_sfc_conv2d=False):
         super().__init__()
         self.n_freq = n_freq
         self.n_bands = n_bands
@@ -185,15 +186,21 @@ class SFCEncoder(nn.Module):
         self.pos_bias_scale_start = float(pos_bias_scale_start)
         self.pos_bias_scale_end = float(pos_bias_scale_end)
         self.pos_bias_scale_epochs = int(pos_bias_scale_epochs)
+        self.original_sfc_conv2d = original_sfc_conv2d
 
-        # Conv1d feature extractor: creates input-dependent features per freq bin.
-        # Paper uses Conv2D; we use Conv1d along frequency (equivalent per-frame).
-        self.input_proj = nn.Sequential(
-            nn.Conv1d(2, d_inner, kernel_size=3, padding=1),
-            nn.GELU(),
-            nn.Conv1d(d_inner, d_inner, kernel_size=3, padding=1),
-            RMSNorm1d(d_inner),
-        )
+        # Conv2d feature extractor over (F, T).
+        if original_sfc_conv2d:
+            # Single Conv2d + RMSNorm (SFC paper Eq. 38 exact).
+            self.input_conv = nn.Conv2d(2, d_inner, kernel_size=3, padding=1)
+            self.input_norm = RMSNorm(d_inner)
+        else:
+            # 2-layer Conv2d with GELU: more capacity + local freq-time context.
+            self.input_conv = nn.Sequential(
+                nn.Conv2d(2, d_inner, kernel_size=3, padding=1),
+                nn.GELU(),
+                nn.Conv2d(d_inner, d_inner, kernel_size=3, padding=1),
+            )
+            self.input_norm = RMSNorm(d_inner)
         # Cross-attention: 67 queries attend to 321 frequency keys/values
         self.attn = LightCrossAttention(d_inner, n_heads, gated=gated_attention)
         # SwiGLU FFN with residual (SFC paper Eq. 91)
@@ -310,12 +317,11 @@ class SFCEncoder(nn.Module):
             features: (B, K, d_model, T)
         """
         B, _, Fr, T = spec_RI.shape
-        # (B, 2, F, T) → (B*T, 2, F) for Conv1d along frequency
-        x = spec_RI.permute(0, 3, 1, 2).reshape(B * T, 2, Fr)
-        # Conv1d feature extraction: (B*T, 2, F) → (B*T, d_inner, F)
-        x = self.input_proj(x)
-        # (B*T, d_inner, F) → (B*T, F, d_inner)
-        x = x.transpose(1, 2)
+        # Conv2d over (F, T): (B, 2, F, T) → (B, d_inner, F, T)
+        x = self.input_conv(spec_RI)
+        # (B, d_inner, F, T) → (B*T, F, d_inner) for cross-attention
+        x = x.permute(0, 3, 2, 1).reshape(B * T, Fr, self.d_inner)
+        x = self.input_norm(x)
         self._sigreg_loss = None
         self._band_sigreg_loss = None
         self._band_collapse_loss = None

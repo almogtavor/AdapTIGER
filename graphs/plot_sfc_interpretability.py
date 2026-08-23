@@ -66,22 +66,38 @@ V18_SEEDS = [
     {"label": "v18-s1339", "ckpt_dir": "TIGER-SFC-v18-3s-217570", "config": "tiger-sfc-v18-3s-seed1339.yml"},
 ]
 
-# v19 seeds (current primary – SVD query init, d_inner=32, collapse_lambda=1.0)
+# AdapTIGER-reg seeds (2-layer Conv2d+GELU encoder, with aux losses)
 SFC_SEEDS = [
-    {"label": "v19-s1337", "ckpt_dir": "TIGER-SFC-v19-3s-219188", "config": "tiger-sfc-v19-3s.yml", "log_jobs": [219188, 220270, 220331, 225266]},
-    {"label": "v19-s1338", "ckpt_dir": "TIGER-SFC-v19-3s-219189", "config": "tiger-sfc-v19-3s-seed1338.yml", "log_jobs": [219189, 220283, 220332, 225267]},
-    {"label": "v19-s1339", "ckpt_dir": "TIGER-SFC-v19-3s-219190", "config": "tiger-sfc-v19-3s-seed1339.yml", "log_jobs": [219190, 220266, 220333, 225268]},
+    {"label": "adaptiger-reg-s1337", "ckpt_dir": "AdapTIGER-reg-2dGELU-237387", "config": "tiger-sfc-reg-2dGELU-seed1337.yml", "log_jobs": [237387, 276251, 280083, 286073, 287207]},
+    {"label": "adaptiger-reg-s1338", "ckpt_dir": "AdapTIGER-reg-2dGELU-237384", "config": "tiger-sfc-reg-2dGELU-seed1338.yml", "log_jobs": [237384, 280081, 286071, 304314]},
+    {"label": "adaptiger-reg-s1339", "ckpt_dir": "AdapTIGER-reg-2dGELU-237385", "config": "tiger-sfc-reg-2dGELU-seed1339.yml", "log_jobs": [237385, 280082, 286072, 304315]},
 ]
 SEED_COLORS = ["#00C49A", "#007A5E", "#003D2E"]
 
-# Clean ablation (SVD init + G1 gate + collapse barrier only, no smooth/SIGReg/adaptivity)
-CLEAN_INFO = {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml"}
+# Clean ablation (2-layer Conv2d+GELU encoder, no aux losses)
+CLEAN_INFO = {"label": "adaptiger-clean-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml"}
 CLEAN_SEEDS = [
-    {"label": "clean-s1337", "ckpt_dir": "AdapTIGER-clean-v2-219484", "config": "tiger-sfc-clean-v2.yml", "log_jobs": [219484, 220462]},
-    {"label": "clean-s1338", "ckpt_dir": "AdapTIGER-clean-v2-221252", "config": "tiger-sfc-clean-v2-seed1338.yml", "log_jobs": [221252]},
-    {"label": "clean-s1339", "ckpt_dir": "AdapTIGER-clean-v2-225108", "config": "tiger-sfc-clean-v2-seed1339.yml", "log_jobs": [225108]},
+    {"label": "adaptiger-clean-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml", "log_jobs": [237381, 258871, 276248, 304312]},
+    {"label": "adaptiger-clean-s1338", "ckpt_dir": "AdapTIGER-clean-2dGELU-237382", "config": "tiger-sfc-clean-2dGELU-seed1338.yml", "log_jobs": [237382, 258872, 276249, 286070, 304313]},
+    {"label": "adaptiger-clean-s1339", "ckpt_dir": "AdapTIGER-clean-2dGELU-237383", "config": "tiger-sfc-clean-2dGELU-seed1339.yml", "log_jobs": [237383, 258873, 276250, 280080]},
 ]
 CLEAN_COLOR = "#7C3AED"
+
+# AdapTIGER-clean-2dGELU seeds (2-layer Conv2d+GELU encoder, no aux losses)
+CLEAN_2DGELU_SEEDS = [
+    {"label": "clean-2dGELU-s1337", "ckpt_dir": "AdapTIGER-clean-2dGELU-237381", "config": "tiger-sfc-clean-2dGELU-seed1337.yml", "log_jobs": [237381, 258871, 276248, 304312]},
+    {"label": "clean-2dGELU-s1338", "ckpt_dir": "AdapTIGER-clean-2dGELU-237382", "config": "tiger-sfc-clean-2dGELU-seed1338.yml", "log_jobs": [237382, 258872, 276249, 286070, 304313]},
+    {"label": "clean-2dGELU-s1339", "ckpt_dir": "AdapTIGER-clean-2dGELU-237383", "config": "tiger-sfc-clean-2dGELU-seed1339.yml", "log_jobs": [237383, 258873, 276250, 280080]},
+]
+CLEAN_2DGELU_COLOR = "#00CC66"
+
+# AdapTIGER-reg-2dGELU seeds (2-layer Conv2d+GELU encoder, with aux losses)
+REG_2DGELU_SEEDS = [
+    {"label": "reg-2dGELU-s1337", "ckpt_dir": "AdapTIGER-reg-2dGELU-237387", "config": "tiger-sfc-reg-2dGELU-seed1337.yml", "log_jobs": [237387, 276251, 280083, 286073, 287207]},
+    {"label": "reg-2dGELU-s1338", "ckpt_dir": "AdapTIGER-reg-2dGELU-237384", "config": "tiger-sfc-reg-2dGELU-seed1338.yml", "log_jobs": [237384, 280081, 286071, 304314]},
+    {"label": "reg-2dGELU-s1339", "ckpt_dir": "AdapTIGER-reg-2dGELU-237385", "config": "tiger-sfc-reg-2dGELU-seed1339.yml", "log_jobs": [237385, 280082, 286072, 304315]},
+]
+REG_2DGELU_COLOR = "#FF6600"
 
 # v10 experiment (completed, d_inner=48, single seed)
 V10_INFO = {"label": "v10-s1337", "ckpt_dir": "TIGER-SFC-v10-3s-206785", "config": "tiger-sfc-v10-3s.yml"}
@@ -116,6 +132,11 @@ def resolve_job_id(exp_info):
 
 
 def load_model(config_path, ckpt_dir, ckpt_name="last.ckpt"):
+    # Fall back to the checkpoint's own conf.yml if the external config is gone
+    if not os.path.isfile(config_path):
+        fallback = os.path.join(ckpt_dir, "conf.yml")
+        if os.path.isfile(fallback):
+            config_path = fallback
     with open(config_path, encoding="utf-8") as f:
         conf = yaml.safe_load(f)
     model_class = getattr(look2hear.models, conf["audionet"]["audionet_name"])
@@ -732,14 +753,15 @@ def plot_chart3_cosine_similarity(baseline_feats, sfc_seed_feats, output_path,
         within_all = np.mean(
             [mat[i, j] for mat in sample_cos for i, j in combinations(range(K), 2)]
         )
-        within_eff = np.mean([eff_rank(feat) for feat in feats])
+        # Effective rank of the plotted K×K cosine similarity matrix.
+        within_eff = eff_rank(within_cos)
         within_smooth = np.mean([monotonic_violation(feat) for feat in feats])
 
         proto_feat = feats.mean(axis=0)
         proto_cos = cosine_matrix(proto_feat)
         proto_adj = np.mean([proto_cos[k, k + 1] for k in range(K - 1)])
         proto_all = np.mean([proto_cos[i, j] for i, j in combinations(range(K), 2)])
-        proto_eff = eff_rank(proto_feat)
+        proto_eff = eff_rank(proto_cos)
         proto_smooth = monotonic_violation(proto_feat)
 
         ax = axes[0, col_idx]
@@ -1118,7 +1140,7 @@ def plot_chart6_per_head_bias(models, band_widths, epochs, output_path):
         if h == 0:
             ax.set_ylabel("Query index (band)", fontsize=10)
 
-    plt.colorbar(im, ax=axes.tolist(), shrink=0.8, pad=0.04, fraction=0.03,
+    plt.colorbar(im, ax=axes.tolist(), shrink=0.8, pad=0.06, fraction=0.03,
                  label="Softmax probability")
 
     epoch_str = ", ".join(f"{SFC_SEEDS[i]['label']}@ep{epochs[i]}" for i in range(len(epochs)))
@@ -1129,8 +1151,8 @@ def plot_chart6_per_head_bias(models, band_widths, epochs, output_path):
         f"({epoch_str})",
         fontsize=13, fontweight="bold", y=1.08,
     )
-    fig.subplots_adjust(right=0.92)
-    plt.tight_layout(rect=[0, 0, 0.93, 0.95])
+    fig.subplots_adjust(right=0.88)
+    plt.tight_layout(rect=[0, 0, 0.88, 0.95])
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     pdf_path = output_path.rsplit(".", 1)[0] + ".pdf"
     plt.savefig(pdf_path, bbox_inches="tight")

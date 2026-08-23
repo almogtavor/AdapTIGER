@@ -227,6 +227,11 @@ def main(config, use_wandb: bool = False, split: str = None):
     )
     ckpt = torch.load(model_path, map_location="cpu", weights_only=False)
     model.load_state_dict(ckpt["state_dict"])
+    # Ensure pos_bias_scale uses its end-of-schedule value at eval time.
+    # During training, audio_litmodule sets `_current_epoch`; here we pin it
+    # to a large value so sfc_encoder.schedule_epoch (via tiger.py forward)
+    # makes _pos_bias_scale() return pos_bias_scale_end.
+    model._current_epoch = 10**6
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
     model.eval()

@@ -550,6 +550,7 @@ class TIGER(BaseModel):
         pos_bias_scale_start=1.0,
         pos_bias_scale_end=1.0,
         pos_bias_scale_epochs=0,
+        original_sfc_conv2d=False,
         # Deprecated params kept for checkpoint/config compat (ignored)
         adaptive_boundaries=False, boundary_tau=0.7, boundary_router=False,
         router_alpha=0.1, router_warmup_epochs=0, boundary_warmup_epochs=0,
@@ -624,6 +625,11 @@ class TIGER(BaseModel):
                 pos_bias_scale_start=pos_bias_scale_start,
                 pos_bias_scale_end=pos_bias_scale_end,
                 pos_bias_scale_epochs=pos_bias_scale_epochs,
+                **(
+                    {"original_sfc_conv2d": original_sfc_conv2d}
+                    if "original_sfc_conv2d" in inspect.signature(SFCEncoder.__init__).parameters
+                    else {}
+                ),
             )
             self.sfc_decoder = SFCDecoder(self.enc_dim, self.nband, self.feature_dim, self.num_output, self.band_width, d_inner=sfc_d_inner, n_heads=sfc_n_heads, gated_attention=sfc_gated_attention)
         else:
